@@ -731,31 +731,125 @@ const DdayBadge = ({ dday }) => {
   return null;
 };
 
+const RARITY_STYLES = {
+  common: {
+    label: '일반',
+    chipLight: 'bg-white border-slate-200/90 hover:bg-slate-50',
+    chipDark: 'bg-slate-900/80 border-white/15 hover:bg-white/10',
+    tag: 'bg-slate-500/15 text-slate-500'
+  },
+  rare: {
+    label: '희귀',
+    chipLight: 'bg-blue-50/90 border-blue-300/90 hover:bg-blue-100/70',
+    chipDark: 'bg-blue-500/15 border-blue-400/40 hover:bg-blue-500/25',
+    tag: 'bg-blue-500/20 text-blue-500'
+  },
+  legendary: {
+    label: '전설',
+    chipLight: 'bg-gradient-to-r from-amber-50 to-orange-50 border-amber-400/90 hover:from-amber-100/80 hover:to-orange-100/80',
+    chipDark: 'bg-gradient-to-r from-amber-500/20 to-orange-500/20 border-amber-400/55 hover:from-amber-500/30 hover:to-orange-500/30',
+    tag: 'bg-amber-500/25 text-amber-500'
+  }
+};
+
+const getConsecutiveStreak = (playerId, records, schedules) => {
+  const completedDates = [...new Set(
+    (schedules || []).filter(s => s.is_completed).map(s => s.date)
+  )].sort();
+  const dates = completedDates.length > 0
+    ? completedDates
+    : [...new Set((records || []).map(r => r.date))].sort();
+  if (dates.length === 0) return 0;
+
+  const playedSet = new Set(
+    (records || []).filter(r => r.player_id === playerId).map(r => r.date)
+  );
+  let maxStreak = 0;
+  let cur = 0;
+  dates.forEach(d => {
+    if (playedSet.has(d)) {
+      cur += 1;
+      if (cur > maxStreak) maxStreak = cur;
+    } else {
+      cur = 0;
+    }
+  });
+  return maxStreak;
+};
+
+const getAttendanceHeatmap = (player, records, schedules, limit = 20) => {
+  if (!player) return [];
+  const completedDates = [...new Set(
+    (schedules || []).filter(s => s.is_completed).map(s => s.date)
+  )].sort();
+  const fallbackDates = [...new Set((records || []).map(r => r.date))].sort();
+  const allDates = (completedDates.length > 0 ? completedDates : fallbackDates).slice(-limit);
+
+  return allDates.map(date => {
+    const rec = (records || []).find(r => r.date === date && r.player_id === player.id);
+    if (!rec) return { date, status: 'absent', goals: 0, assists: 0, points: 0 };
+    const goals = Number(rec.goals || 0);
+    const assists = Number(rec.assists || 0);
+    const points = goals + assists;
+    const status = points >= 2 ? 'hot' : points === 1 ? 'scored' : 'played';
+    return { date, status, goals, assists, points };
+  });
+};
+
 const BADGE_DEFINITIONS = [
-  { id: 'newbie', icon: '🌱', name: '새싹', desc: '출석 3회 이하 뉴비', check: (p, r, tg, ta, att) => att > 0 && att <= 3 },
-  { id: 'regular', icon: '👼', name: '단골손님', desc: '10경기 이상 출석', check: (p, r, tg, ta, att) => att >= 10 },
-  { id: 'ironman', icon: '🛡️', name: '철강왕', desc: '20경기 이상 출석', check: (p, r, tg, ta, att) => att >= 20 },
-  { id: 'hattrick', icon: '🔥', name: '해트트릭', desc: '한 경기 3골 이상 달성', check: (p, r, tg, ta, att) => r.some(record => record.goals >= 3) },
-  { id: 'delivery', icon: '🤝', name: '택배기사', desc: '한 경기 3어시 이상 달성', check: (p, r, tg, ta, att) => r.some(record => record.assists >= 3) },
-  { id: 'scorer', icon: '⚽', name: '골잡이', desc: '누적 10골 달성', check: (p, r, tg, ta, att) => tg >= 10 },
-  { id: 'legend', icon: '👑', name: '레전드', desc: '누적 30골 달성', check: (p, r, tg, ta, att) => tg >= 30 },
-  { id: 'maestro', icon: '🎯', name: '마에스트로', desc: '누적 15도움 달성', check: (p, r, tg, ta, att) => ta >= 15 },
-  { id: 'cannon', icon: '🚀', name: '캐논슈터', desc: '슈팅 스탯 8 이상', check: (p, r, tg, ta, att) => p.shooting >= 8 },
-  { id: 'cheetah', icon: '🐆', name: '치타', desc: '드리블 스탯 8 이상', check: (p, r, tg, ta, att) => p.dribble >= 8 },
-  { id: 'passmaster', icon: '🥏', name: '패스마스터', desc: '패스 스탯 8 이상', check: (p, r, tg, ta, att) => p.passing >= 8 },
-  { id: 'stamina', icon: '🫀', name: '두개의심장', desc: '체력 스탯 8 이상', check: (p, r, tg, ta, att) => p.stamina >= 8 },
-  { id: 'manner', icon: '😇', name: '매너왕', desc: '매너점수 120점 돌파', check: (p, r, tg, ta, att) => (p.manner_score || 100) >= 120 },
-  { id: 'warning', icon: '⚠️', name: '요주의', desc: '경고 1회 이상 누적', check: (p, r, tg, ta, att) => (p.yellow_cards || 0) >= 1 },
+  // 기본 · 출석
+  { id: 'newbie', icon: '🌱', name: '새싹', rarity: 'common', desc: '출석 3회 이하 뉴비', check: (p, r, tg, ta, att) => att > 0 && att <= 3 },
+  { id: 'regular', icon: '👼', name: '단골손님', rarity: 'common', desc: '10경기 이상 출석', check: (p, r, tg, ta, att) => att >= 10 },
+  { id: 'ironman', icon: '🛡️', name: '철강왕', rarity: 'rare', desc: '20경기 이상 출석', check: (p, r, tg, ta, att) => att >= 20 },
+  { id: 'halfhundred', icon: '🏛️', name: '반백경기', rarity: 'legendary', desc: '누적 50경기 이상 출석', check: (p, r, tg, ta, att) => att >= 50 },
+  { id: 'streak5', icon: '📆', name: '5연속 개근', rarity: 'rare', desc: '5경기 연속 출석 달성', check: (p, r, tg, ta, att, ctx) => (ctx?.maxStreak || 0) >= 5 },
+  // 경기 임팩트
+  { id: 'multigoal', icon: '✌️', name: '멀티골', rarity: 'common', desc: '한 경기 2골 이상 달성', check: (p, r) => r.some(rec => Number(rec.goals) >= 2) },
+  { id: 'hattrick', icon: '🔥', name: '해트트릭', rarity: 'rare', desc: '한 경기 3골 이상 달성', check: (p, r) => r.some(rec => Number(rec.goals) >= 3) },
+  { id: 'fourtrick', icon: '💥', name: '포트트릭', rarity: 'legendary', desc: '한 경기 4골 이상 달성', check: (p, r) => r.some(rec => Number(rec.goals) >= 4) },
+  { id: 'assist2', icon: '🎁', name: '도움 기계', rarity: 'common', desc: '한 경기 2어시 이상 달성', check: (p, r) => r.some(rec => Number(rec.assists) >= 2) },
+  { id: 'delivery', icon: '🤝', name: '택배기사', rarity: 'rare', desc: '한 경기 3어시 이상 달성', check: (p, r) => r.some(rec => Number(rec.assists) >= 3) },
+  { id: 'multiplay', icon: '🎭', name: '멀티플레이어', rarity: 'common', desc: '한 경기에서 골과 어시스트 동시 기록', check: (p, r) => r.some(rec => Number(rec.goals) >= 1 && Number(rec.assists) >= 1) },
+  { id: 'onfire', icon: '⚡', name: '폼 미쳤다', rarity: 'rare', desc: '자동 레벨 보정치 +0.50 이상', check: (p, r, tg, ta, att, ctx) => (ctx?.levelDiff || 0) >= 0.5 },
+  { id: 'dominator', icon: '🌟', name: '구장의 지배자', rarity: 'legendary', desc: '운영진 활약도 ⭐5점 3회 이상', check: (p, r) => r.filter(rec => Number(rec.performance_rating) === 5).length >= 3 },
+  // 누적 기록
+  { id: 'scorer', icon: '⚽', name: '골잡이', rarity: 'rare', desc: '누적 10골 달성', check: (p, r, tg) => tg >= 10 },
+  { id: 'legend', icon: '👑', name: '레전드', rarity: 'legendary', desc: '누적 30골 달성', check: (p, r, tg) => tg >= 30 },
+  { id: 'maestro', icon: '🎯', name: '마에스트로', rarity: 'rare', desc: '누적 15도움 달성', check: (p, r, tg, ta) => ta >= 15 },
+  { id: 'club1010', icon: '💯', name: '10-10 클럽', rarity: 'rare', desc: '누적 10골 · 10도움 동시 달성', check: (p, r, tg, ta) => tg >= 10 && ta >= 10 },
+  { id: 'club2020', icon: '🏆', name: '20-20 클럽', rarity: 'legendary', desc: '누적 20골 · 20도움 동시 달성', check: (p, r, tg, ta) => tg >= 20 && ta >= 20 },
+  // 능력치 특화
+  { id: 'cannon', icon: '🚀', name: '캐논슈터', rarity: 'common', desc: '슈팅 스탯 8 이상', check: (p) => Number(p.shooting) >= 8 },
+  { id: 'cheetah', icon: '🐆', name: '치타', rarity: 'common', desc: '드리블 스탯 8 이상', check: (p) => Number(p.dribble) >= 8 },
+  { id: 'passmaster', icon: '🥏', name: '패스마스터', rarity: 'common', desc: '패스 스탯 8 이상', check: (p) => Number(p.passing) >= 8 },
+  { id: 'stamina', icon: '🫀', name: '두개의심장', rarity: 'common', desc: '체력 스탯 8 이상', check: (p) => Number(p.stamina) >= 8 },
+  { id: 'touchmaster', icon: '🪄', name: '터치마스터', rarity: 'common', desc: '터치 스탯 8 이상', check: (p) => Number(p.touch) >= 8 },
+  { id: 'balanceking', icon: '⚖️', name: '밸런스킹', rarity: 'common', desc: '밸런스 스탯 8 이상', check: (p) => Number(p.balance) >= 8 },
+  { id: 'hexagon', icon: '🧱', name: '육각형 인간', rarity: 'rare', desc: '6대 능력치 모두 6 이상', check: (p) => ['balance', 'passing', 'dribble', 'shooting', 'touch', 'stamina'].every(k => Number(p[k]) >= 6) },
+  // 친목 · 기여 · 매너
+  { id: 'partyfairy', icon: '🍻', name: '뒷풀이 요정', rarity: 'common', desc: '뒷풀이 5회 이상 참석', check: (p, r) => r.filter(rec => rec.party_attendance).length >= 5 },
+  { id: 'recruiter', icon: '🧲', name: '영업왕', rarity: 'rare', desc: '게스트 3명 이상 초대', check: (p, r, tg, ta, att, ctx) => (ctx?.invitedGuests || 0) >= 3 },
+  { id: 'starsvip', icon: '💎', name: '스타즈 VIP', rarity: 'rare', desc: '총총 FC 스타즈 멤버십 회원', check: (p) => p.group === '스타즈' },
+  { id: 'manner', icon: '😇', name: '매너왕', rarity: 'rare', desc: '매너점수 120점 돌파', check: (p) => (p.manner_score || 100) >= 120 },
+  { id: 'warning', icon: '⚠️', name: '요주의', rarity: 'common', desc: '경고 1회 이상 누적', check: (p) => (p.yellow_cards || 0) >= 1 },
 ];
 
-const getPlayerBadges = (player, records) => {
+const getPlayerBadges = (player, records, schedules = [], allPlayers = []) => {
   if (!player) return [];
-  const pRecords = records.filter(r => r.player_id === player.id);
-  const totalGoals = pRecords.reduce((s, r) => s + r.goals, 0);
-  const totalAssists = pRecords.reduce((s, r) => s + r.assists, 0);
+  const pRecords = (records || []).filter(r => r.player_id === player.id);
+  const totalGoals = pRecords.reduce((s, r) => s + Number(r.goals || 0), 0);
+  const totalAssists = pRecords.reduce((s, r) => s + Number(r.assists || 0), 0);
   const attendance = pRecords.length;
+  const maxStreak = schedules.length > 0 || records.length > 0 ? getConsecutiveStreak(player.id, records, schedules) : 0;
+  const invitedGuests = allPlayers.length > 0
+    ? allPlayers.filter(pl => pl.group === '게스트' && pl.stars_type === player.name).length
+    : 0;
+  const levelDiff = allPlayers.length > 0
+    ? calculateDynamicLevel(player, records, schedules, allPlayers) - calculateLevel(player)
+    : 0;
 
-  return BADGE_DEFINITIONS.filter(b => b.check(player, pRecords, totalGoals, totalAssists, attendance));
+  const ctx = { maxStreak, invitedGuests, levelDiff };
+  return BADGE_DEFINITIONS.filter(b => b.check(player, pRecords, totalGoals, totalAssists, attendance, ctx));
 };
 
 const PlayerName = ({ player, records = [], hideBadge = false, darkMode = false }) => {
@@ -979,11 +1073,16 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
   const levelDiff = dynamicLevel - baseLevel;
   const dday = player.group === '스타즈' ? getDday(player.expire_date) : null;
 
-  const earnedBadges = getPlayerBadges(player, records);
+  const earnedBadges = getPlayerBadges(player, records, schedules, players);
   const topBadge =
+    earnedBadges.find(b => b.rarity === 'legendary') ||
     earnedBadges.find(b => b.name === '해트트릭') ||
     earnedBadges.find(b => b.name === '레전드') ||
     earnedBadges[0];
+  const heatmapData = useMemo(
+    () => getAttendanceHeatmap(player, records, schedules, 20),
+    [player, records, schedules]
+  );
 
   const trendData = useMemo(
     () => getHistoricalTrend(player, records, schedules, players),
@@ -1104,54 +1203,76 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
 
           <div className="flex flex-col md:flex-row gap-5">
             <div className="flex-1 flex flex-col gap-4">
-              {/* 업적 도감 */}
+              {/* 업적 도감 (희귀도 + 수집률 프로그레스 바) */}
               {(() => {
+                const collectibleBadges = BADGE_DEFINITIONS.filter(b => b.id !== 'warning' && b.id !== 'newbie');
                 const earnedIds = earnedBadges.map(b => b.id);
-                const unearnedBadges = BADGE_DEFINITIONS.filter(
-                  b => !earnedIds.includes(b.id) && b.id !== 'warning' && b.id !== 'newbie'
-                );
+                const collectibleEarned = collectibleBadges.filter(b => earnedIds.includes(b.id));
+                const unearnedBadges = collectibleBadges.filter(b => !earnedIds.includes(b.id));
+                const progressPct = collectibleBadges.length > 0
+                  ? Math.round((collectibleEarned.length / collectibleBadges.length) * 100)
+                  : 0;
 
                 return (
                   <div className={`${theme.subcard} p-4`}>
-                    <p className={`text-xs font-bold ${theme.textSub} mb-2.5 flex items-center justify-between`}>
-                      <span>🎖️ 획득한 업적</span>
-                      <span className="text-[11px] font-medium text-blue-500">터치해 조건 확인</span>
-                    </p>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className={`text-xs font-bold ${theme.textTitle}`}>
+                        🎖️ 업적 도감 ({collectibleEarned.length}/{collectibleBadges.length})
+                      </span>
+                      <span className="text-[11px] font-bold text-blue-500 tabular-nums">달성률 {progressPct}%</span>
+                    </div>
+                    <div className={`w-full h-2 rounded-full overflow-hidden mb-3 ${darkMode ? 'bg-white/10' : 'bg-slate-200/80'}`}>
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-amber-400 transition-all duration-500"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] mb-3">
+                      <span className="px-1.5 py-0.5 rounded-full bg-slate-500/15 text-slate-500 font-bold">일반</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-500 font-bold">희귀</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-500 font-bold">전설</span>
+                      <span className={`ml-auto ${theme.textSub}`}>터치해 조건 확인</span>
+                    </div>
+
                     <div className="flex flex-wrap gap-1.5 mb-4">
                       {earnedBadges.length > 0 ? (
-                        earnedBadges.map(b => (
-                          <button
-                            key={b.name}
-                            onClick={() => alert(`[${b.icon} ${b.name}]\n\n✨ 획득 조건:\n${b.desc}`)}
-                            className={`flex items-center gap-1 px-2.5 py-1 rounded-full shadow-sm border transition-colors ${
-                              darkMode
-                                ? 'bg-slate-900/80 border-white/15 hover:bg-white/10'
-                                : 'bg-white border-slate-200/80 hover:bg-blue-50/70'
-                            }`}
-                          >
-                            <span className="text-sm">{b.icon}</span>
-                            <span className={`text-xs font-semibold ${theme.textTitle}`}>{b.name}</span>
-                          </button>
-                        ))
+                        earnedBadges.map(b => {
+                          const rStyle = RARITY_STYLES[b.rarity || 'common'];
+                          return (
+                            <button
+                              key={b.name}
+                              onClick={() => alert(`[${b.icon} ${b.name} · ${rStyle.label}]\n\n✨ 획득 조건:\n${b.desc}`)}
+                              className={`flex items-center gap-1 px-2.5 py-1 rounded-full shadow-sm border transition-colors ${
+                                darkMode ? rStyle.chipDark : rStyle.chipLight
+                              }`}
+                            >
+                              <span className="text-sm">{b.icon}</span>
+                              <span className={`text-xs font-semibold ${theme.textTitle}`}>{b.name}</span>
+                            </button>
+                          );
+                        })
                       ) : (
                         <span className="text-xs text-slate-400">아직 획득한 업적이 없습니다.</span>
                       )}
                     </div>
 
-                    <p className="text-xs font-semibold text-slate-400 mb-2">🔒 도전 가능한 업적</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {unearnedBadges.map(b => (
-                        <button
-                          key={b.name}
-                          onClick={() => alert(`[🔒 미획득 업적]\n\n${b.icon} ${b.name} 뱃지를 얻으려면?\n👉 ${b.desc}`)}
-                          className={`flex items-center gap-1 px-2.5 py-1 rounded-full opacity-60 hover:opacity-100 transition-opacity ${
-                            darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-200/60 text-slate-600'
-                          }`}
-                        >
-                          <span className="text-sm grayscale">{b.icon}</span>
-                          <span className="text-xs font-medium">{b.name}</span>
-                        </button>
-                      ))}
+                    <p className="text-xs font-semibold text-slate-400 mb-2">🔒 도전 가능한 업적 ({unearnedBadges.length})</p>
+                    <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+                      {unearnedBadges.map(b => {
+                        const rStyle = RARITY_STYLES[b.rarity || 'common'];
+                        return (
+                          <button
+                            key={b.name}
+                            onClick={() => alert(`[🔒 미획득 · ${rStyle.label}]\n\n${b.icon} ${b.name} 뱃지를 얻으려면?\n👉 ${b.desc}`)}
+                            className={`flex items-center gap-1 px-2.5 py-1 rounded-full opacity-55 hover:opacity-100 transition-opacity ${
+                              darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-200/60 text-slate-600'
+                            }`}
+                          >
+                            <span className="text-sm grayscale">{b.icon}</span>
+                            <span className="text-xs font-medium">{b.name}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1191,6 +1312,45 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
             </div>
 
             <div className="flex-1 flex flex-col gap-4">
+              {/* 개인 출석 잔디 (히트맵) */}
+              <div className={`${theme.subcard} p-4`}>
+                <div className="flex items-center justify-between mb-2.5">
+                  <h3 className={`font-bold text-sm ${theme.textTitle}`}>🟩 출석 잔디 (최근 {heatmapData.length}경기)</h3>
+                  <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                    <span className="inline-flex items-center gap-1"><span className={`w-2.5 h-2.5 rounded-sm ${darkMode ? 'bg-white/10' : 'bg-slate-200'}`} />결석</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-300" />출석</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />1공포</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-blue-500" />2+</span>
+                  </div>
+                </div>
+                {heatmapData.length > 0 ? (
+                  <div className="grid grid-cols-10 gap-1.5">
+                    {heatmapData.map(cell => {
+                      const cls = cell.status === 'hot'
+                        ? 'bg-blue-500 shadow-sm'
+                        : cell.status === 'scored'
+                          ? 'bg-emerald-500'
+                          : cell.status === 'played'
+                            ? 'bg-emerald-300/90'
+                            : darkMode ? 'bg-white/10' : 'bg-slate-200/80';
+                      const label = cell.status === 'absent'
+                        ? `${cell.date}: 결석`
+                        : `${cell.date}: 출석 (${cell.goals}골 ${cell.assists}도움)`;
+                      return (
+                        <div
+                          key={cell.date}
+                          onClick={() => alert(label)}
+                          title={label}
+                          className={`aspect-square rounded-md cursor-pointer transition-transform hover:scale-110 ${cls}`}
+                        />
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 py-3 text-center">경기 기록이 없습니다.</p>
+                )}
+              </div>
+
               <div className={`${theme.subcard} p-4`}>
                 <h3 className={`font-bold text-sm ${theme.textTitle} mb-3`}>최근 경기 기록</h3>
                 <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
@@ -1261,6 +1421,132 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
   );
 };
 
+const PlayerCompareModal = ({ players, records, schedules, onClose, darkMode }) => {
+  const theme = getTheme(darkMode);
+  const memberList = useMemo(
+    () => players.filter(p => p.group !== '게스트').sort((a, b) => a.name.localeCompare(b.name)),
+    [players]
+  );
+  const [leftId, setLeftId] = useState(memberList[0]?.id || '');
+  const [rightId, setRightId] = useState(memberList[1]?.id || memberList[0]?.id || '');
+
+  const pA = memberList.find(p => String(p.id) === String(leftId));
+  const pB = memberList.find(p => String(p.id) === String(rightId));
+
+  const getSummary = (p) => {
+    if (!p) return null;
+    const pRecs = records.filter(r => r.player_id === p.id);
+    const totalMatches = new Set(records.map(r => r.date)).size;
+    return {
+      lv: calculateDynamicLevel(p, records, schedules, players),
+      baseLv: calculateLevel(p),
+      goals: pRecs.reduce((s, r) => s + Number(r.goals || 0), 0),
+      assists: pRecs.reduce((s, r) => s + Number(r.assists || 0), 0),
+      att: pRecs.length,
+      attRate: totalMatches > 0 ? Math.round((pRecs.length / totalMatches) * 100) : 0,
+      manner: p.manner_score ?? 100,
+      badges: getPlayerBadges(p, records, schedules, players).length
+    };
+  };
+
+  const sA = getSummary(pA);
+  const sB = getSummary(pB);
+
+  const radarData = pA && pB ? [
+    { subject: '밸런스', A: Number(pA.balance || 0), B: Number(pB.balance || 0) },
+    { subject: '패스', A: Number(pA.passing || 0), B: Number(pB.passing || 0) },
+    { subject: '드리블', A: Number(pA.dribble || 0), B: Number(pB.dribble || 0) },
+    { subject: '슈팅', A: Number(pA.shooting || 0), B: Number(pB.shooting || 0) },
+    { subject: '터치', A: Number(pA.touch || 0), B: Number(pB.touch || 0) },
+    { subject: '체력', A: Number(pA.stamina || 0), B: Number(pB.stamina || 0) },
+  ] : [];
+
+  return (
+    <div className={`${theme.modalBackdrop} z-[90]`}>
+      <div className={`${theme.modalSheet} w-full max-w-2xl max-h-[90vh]`}>
+        <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+        <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
+          <div>
+            <h2 className={`text-lg font-extrabold ${theme.textTitle}`}>⚔️ 선수 1:1 VS 비교</h2>
+            <p className={`text-xs ${theme.textSub}`}>두 선수의 능력치와 통계를 겹쳐 비교해보세요</p>
+          </div>
+          <button onClick={onClose} className={theme.closeBtn}>
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
+            <select
+              value={leftId}
+              onChange={e => setLeftId(e.target.value)}
+              className={`${theme.input} w-full font-bold text-blue-500`}
+            >
+              {memberList.map(p => (
+                <option key={p.id} value={p.id}>{p.name} ({p.gender})</option>
+              ))}
+            </select>
+            <span className="text-xs font-black text-slate-400 px-1">VS</span>
+            <select
+              value={rightId}
+              onChange={e => setRightId(e.target.value)}
+              className={`${theme.input} w-full font-bold text-rose-500`}
+            >
+              {memberList.map(p => (
+                <option key={p.id} value={p.id}>{p.name} ({p.gender})</option>
+              ))}
+            </select>
+          </div>
+
+          {pA && pB && sA && sB && (
+            <>
+              <div className={`${theme.subcard} p-3 h-64`}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadarChart cx="50%" cy="50%" outerRadius="78%" data={radarData}>
+                    <PolarGrid stroke={darkMode ? '#334155' : '#cbd5e1'} />
+                    <PolarAngleAxis dataKey="subject" tick={{ fontSize: 12, fill: darkMode ? '#cbd5e1' : '#475569', fontWeight: 700 }} />
+                    <PolarRadiusAxis angle={30} domain={[0, 10]} tick={false} axisLine={false} />
+                    <Radar name={pA.name} dataKey="A" stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.3} strokeWidth={2.5} />
+                    <Radar name={pB.name} dataKey="B" stroke="#F43F5E" fill="#F43F5E" fillOpacity={0.25} strokeWidth={2.5} />
+                    <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 700 }} />
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="space-y-2">
+                {[
+                  { label: '자동 레벨', a: sA.lv, b: sB.lv },
+                  { label: '기본 레벨', a: sA.baseLv, b: sB.baseLv },
+                  { label: '누적 골', a: sA.goals, b: sB.goals },
+                  { label: '누적 도움', a: sA.assists, b: sB.assists },
+                  { label: '출석 횟수', a: sA.att, b: sB.att },
+                  { label: '출석률 (%)', a: sA.attRate, b: sB.attRate },
+                  { label: '매너 점수', a: sA.manner, b: sB.manner },
+                  { label: '보유 업적', a: sA.badges, b: sB.badges },
+                ].map(row => {
+                  const aWin = Number(row.a) > Number(row.b);
+                  const bWin = Number(row.b) > Number(row.a);
+                  return (
+                    <div key={row.label} className={`${theme.subcard} px-4 py-2.5 grid grid-cols-[1fr_auto_1fr] items-center text-sm`}>
+                      <span className={`font-extrabold tabular-nums ${aWin ? 'text-blue-500' : theme.textTitle}`}>
+                        {row.a} {aWin && '◀'}
+                      </span>
+                      <span className={`text-xs font-semibold ${theme.textSub} px-3`}>{row.label}</span>
+                      <span className={`font-extrabold tabular-nums text-right ${bWin ? 'text-rose-500' : theme.textTitle}`}>
+                        {bWin && '▶'} {row.b}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export default function FutsalCloudApp() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(false);
@@ -1308,6 +1594,9 @@ export default function FutsalCloudApp() {
   const [playerSearch, setPlayerSearch] = useState('');
   const [voteSearch, setVoteSearch] = useState('');
   const [rankingGenderFilter, setRankingGenderFilter] = useState('all');
+  const [rankingPeriodFilter, setRankingPeriodFilter] = useState('all'); // all | year | month
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [swapSource, setSwapSource] = useState(null); // { player, teamNo }
 
   // 참가비 입금 확인 · 지각 체크 (날짜별 로컬 캐시 + DB 선택 동기화)
   const [checkStatusMap, setCheckStatusMap] = useState({});
@@ -2578,6 +2867,31 @@ export default function FutsalCloudApp() {
     }
   };
 
+  const handleSwapTeamClick = async (player, teamNo) => {
+    if (!isAdmin) return;
+    if (!swapSource) {
+      setSwapSource({ player, teamNo });
+      return;
+    }
+    if (String(swapSource.player.id) === String(player.id)) {
+      setSwapSource(null);
+      return;
+    }
+    if (Number(swapSource.teamNo) === Number(teamNo)) {
+      setSwapSource({ player, teamNo });
+      return;
+    }
+
+    const [p1, t1] = [swapSource.player, swapSource.teamNo];
+    const [p2, t2] = [player, teamNo];
+    await Promise.all([
+      supabase.from('match_records').update({ team: t2 }).eq('date', selectedDate).eq('player_id', p1.id),
+      supabase.from('match_records').update({ team: t1 }).eq('date', selectedDate).eq('player_id', p2.id),
+    ]);
+    setSwapSource(null);
+    fetchData();
+  };
+
   const sortedPlayersForVote = useMemo(() => {
     const regulars = players.filter(p => p.group !== '게스트').sort((a, b) => a.name.localeCompare(b.name));
     const guests = players.filter(
@@ -2637,16 +2951,42 @@ export default function FutsalCloudApp() {
   };
 
   const rankingLists = useMemo(() => {
-    const list = Object.values(playerStats).filter(p => p.group !== '게스트');
+    const todayStr = getTodayDateString();
+    const curYear = todayStr.slice(0, 4);
+    const curMonth = todayStr.slice(0, 7);
+
+    const filteredRecords = rankingPeriodFilter === 'year'
+      ? records.filter(r => String(r.date).startsWith(curYear))
+      : rankingPeriodFilter === 'month'
+        ? records.filter(r => String(r.date).startsWith(curMonth))
+        : records;
+
+    const map = {};
+    players.forEach(p => {
+      if (p.group === '게스트') return;
+      map[p.id] = {
+        id: p.id, name: p.name, group: p.group, expire_date: p.expire_date,
+        gender: p.gender, goals: 0, assists: 0, attendance: 0
+      };
+    });
+    filteredRecords.forEach(r => {
+      if (map[r.player_id]) {
+        map[r.player_id].goals += Number(r.goals || 0);
+        map[r.player_id].assists += Number(r.assists || 0);
+        map[r.player_id].attendance += 1;
+      }
+    });
+
+    const list = Object.values(map);
     return {
-      maleGoals: list.filter(p => p.gender === '남성').sort((a, b) => b.goals - a.goals),
-      femaleGoals: list.filter(p => p.gender === '여성').sort((a, b) => b.goals - a.goals),
-      maleAssists: list.filter(p => p.gender === '남성').sort((a, b) => b.assists - a.assists),
-      femaleAssists: list.filter(p => p.gender === '여성').sort((a, b) => b.assists - a.assists),
-      maleAttendance: list.filter(p => p.gender === '남성').sort((a, b) => b.attendance - a.attendance),
-      femaleAttendance: list.filter(p => p.gender === '여성').sort((a, b) => b.attendance - a.attendance),
+      maleGoals: list.filter(p => p.gender === '남성').sort((a, b) => b.goals - a.goals || b.attendance - a.attendance),
+      femaleGoals: list.filter(p => p.gender === '여성').sort((a, b) => b.goals - a.goals || b.attendance - a.attendance),
+      maleAssists: list.filter(p => p.gender === '남성').sort((a, b) => b.assists - a.assists || b.attendance - a.attendance),
+      femaleAssists: list.filter(p => p.gender === '여성').sort((a, b) => b.assists - a.assists || b.attendance - a.attendance),
+      maleAttendance: list.filter(p => p.gender === '남성').sort((a, b) => b.attendance - a.attendance || b.goals - a.goals),
+      femaleAttendance: list.filter(p => p.gender === '여성').sort((a, b) => b.attendance - a.attendance || b.goals - a.goals),
     };
-  }, [playerStats]);
+  }, [players, records, rankingPeriodFilter]);
 
   const RankingTable = ({ title, data, type }) => (
     <Card title={title} className="h-full" darkMode={darkMode}>
@@ -3531,15 +3871,23 @@ export default function FutsalCloudApp() {
                   )}
                 </div>
 
-                <div className="relative sm:w-52">
-                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="선수 이름 검색..."
-                    value={playerSearch}
-                    onChange={e => setPlayerSearch(e.target.value)}
-                    className={`${theme.input} w-full pl-9 py-2 rounded-full text-xs`}
-                  />
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowCompareModal(true)}
+                    className="px-3.5 py-2 rounded-full text-xs font-bold bg-indigo-500/15 text-indigo-500 hover:bg-indigo-500/25 border border-indigo-500/25 whitespace-nowrap transition-colors"
+                  >
+                    ⚔️ 1:1 비교
+                  </button>
+                  <div className="relative flex-1 sm:w-48">
+                    <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="선수 이름 검색..."
+                      value={playerSearch}
+                      onChange={e => setPlayerSearch(e.target.value)}
+                      className={`${theme.input} w-full pl-9 py-2 rounded-full text-xs`}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -4108,6 +4456,52 @@ export default function FutsalCloudApp() {
               </div>
             </div>
 
+            {/* 실시간 팀 밸런스 격차 & 1초 스왑 안내 바 */}
+            {(() => {
+              const avgs = Array.from({ length: maxTeamsToday }).map((_, i) => {
+                const tPlayers = records
+                  .filter(r => r.date === selectedDate && Number(r.team) === i + 1)
+                  .map(r => players.find(p => p.id === r.player_id))
+                  .filter(Boolean);
+                if (tPlayers.length === 0) return null;
+                return tPlayers.reduce((a, b) => a + calculateDynamicLevel(b, records, schedules, players), 0) / tPlayers.length;
+              }).filter(v => v !== null);
+              if (avgs.length < 2) return null;
+              const gap = (Math.max(...avgs) - Math.min(...avgs)).toFixed(2);
+              const isBalanced = Number(gap) <= 0.25;
+              return (
+                <div className={`${theme.card} px-5 py-3.5 flex flex-wrap items-center justify-between gap-2`}>
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
+                    <span className={theme.textTitle}>⚖️ 팀 평균 레벨 격차</span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold tabular-nums ${
+                      isBalanced ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
+                    }`}>
+                      ±{gap}
+                    </span>
+                  </div>
+                  {isAdmin && (
+                    <div className="flex items-center gap-2 text-xs">
+                      {swapSource ? (
+                        <>
+                          <span className="font-bold text-blue-500">
+                            🔄 <strong>{swapSource.player.name}</strong> 선택됨 — 다른 팀의 바꿀 선수를 눌러주세요
+                          </span>
+                          <button
+                            onClick={() => setSwapSource(null)}
+                            className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-500 font-bold"
+                          >
+                            취소
+                          </button>
+                        </>
+                      ) : (
+                        <span className={theme.textSub}>각 선수의 <strong>맞바꾸기</strong> 버튼으로 1초 스왑 가능</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {isAdmin && (
               <Card title="대기 명단" subtitle="선택된 날짜에 투표 완료된 인원" darkMode={darkMode}>
                 {(() => {
@@ -4237,16 +4631,37 @@ export default function FutsalCloudApp() {
                                 </span>
 
                                 {isAdmin && (
-                                  <button
-                                    onClick={() => setMovePlayerTarget({ p, teamNo: record.team })}
-                                    className={`text-xs border px-2.5 py-1 rounded-full flex items-center gap-1 font-semibold shrink-0 transition-colors ${
-                                      darkMode
-                                        ? 'bg-slate-900 border-white/15 text-slate-300 hover:bg-white/10'
-                                        : 'bg-white border-slate-200/80 text-slate-600 hover:bg-slate-100'
-                                    }`}
-                                  >
-                                    <ArrowRightLeft size={11} /> 이동
-                                  </button>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      onClick={() => handleSwapTeamClick(p, record.team)}
+                                      className={`text-[11px] border px-2.5 py-1 rounded-full flex items-center gap-1 font-bold transition-all ${
+                                        swapSource && String(swapSource.player.id) === String(p.id)
+                                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                          : swapSource && Number(swapSource.teamNo) !== Number(record.team)
+                                            ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40 animate-pulse'
+                                            : darkMode
+                                              ? 'bg-slate-900 border-white/15 text-blue-400 hover:bg-white/10'
+                                              : 'bg-blue-50 border-blue-200 text-blue-600 hover:bg-blue-100'
+                                      }`}
+                                      title="다른 팀 선수와 1초 맞바꾸기"
+                                    >
+                                      {swapSource && String(swapSource.player.id) === String(p.id)
+                                        ? '선택됨'
+                                        : swapSource && Number(swapSource.teamNo) !== Number(record.team)
+                                          ? '⇄ 여기로 교환'
+                                          : '맞바꾸기'}
+                                    </button>
+                                    <button
+                                      onClick={() => setMovePlayerTarget({ p, teamNo: record.team })}
+                                      className={`text-[11px] border px-2 py-1 rounded-full flex items-center gap-1 font-semibold transition-colors ${
+                                        darkMode
+                                          ? 'bg-slate-900 border-white/15 text-slate-300 hover:bg-white/10'
+                                          : 'bg-white border-slate-200/80 text-slate-600 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      <ArrowRightLeft size={10} /> 이동
+                                    </button>
+                                  </div>
                                 )}
                               </div>
 
@@ -4406,21 +4821,43 @@ export default function FutsalCloudApp() {
         {/* --- 5. 랭킹 --- */}
         {activeTab === 'scoreboard' && (
           <div className="space-y-4">
-            <div className="flex justify-center">
+            <div className="flex flex-wrap justify-center gap-2.5">
+              <div className={`inline-flex backdrop-blur-xl border p-1 rounded-full shadow-sm ${
+                darkMode ? 'bg-slate-900/75 border-white/15' : 'bg-white/75 border-white/80'
+              }`}>
+                {[
+                  { id: 'all', label: '전체 기간' },
+                  { id: 'year', label: '올해 시즌' },
+                  { id: 'month', label: '이번 달' }
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    onClick={() => setRankingPeriodFilter(opt.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
+                      rankingPeriodFilter === opt.id
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : theme.textSub
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               <div className={`inline-flex backdrop-blur-xl border p-1 rounded-full shadow-sm ${
                 darkMode ? 'bg-slate-900/75 border-white/15' : 'bg-white/75 border-white/80'
               }`}>
                 {[
                   { id: 'all', label: '전체 보기' },
-                  { id: '남성', label: '남성 랭킹' },
-                  { id: '여성', label: '여성 랭킹' }
+                  { id: '남성', label: '남성' },
+                  { id: '여성', label: '여성' }
                 ].map(opt => (
                   <button
                     key={opt.id}
                     onClick={() => setRankingGenderFilter(opt.id)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
                       rankingGenderFilter === opt.id
-                        ? darkMode ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-900 text-white shadow-sm'
+                        ? darkMode ? 'bg-white/20 text-white shadow-sm' : 'bg-slate-900 text-white shadow-sm'
                         : theme.textSub
                     }`}
                   >
@@ -5130,6 +5567,16 @@ export default function FutsalCloudApp() {
             </div>
           </form>
         </div>
+      )}
+
+      {showCompareModal && (
+        <PlayerCompareModal
+          players={players}
+          records={records}
+          schedules={schedules}
+          onClose={() => setShowCompareModal(false)}
+          darkMode={darkMode}
+        />
       )}
 
       {detailPlayer && (
