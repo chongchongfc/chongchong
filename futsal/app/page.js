@@ -37,7 +37,7 @@ const APP_UPDATE_NOTES = [
     badge: 'NEW',
     title: '실시간 카운트다운 · 계좌 복사 · 구장 길찾기',
     desc: '홈 화면에서 투표 마감/경기 시작 카운트다운을 확인하고, 참가비 계좌 복사와 카카오맵·네이버지도 길찾기를 원클릭으로 이용할 수 있어요.'
-  },맨
+  },
   {
     badge: 'NEW',
     title: '지난 경기 아카이브 & 홈 긴급 공지 배너',
@@ -775,12 +775,14 @@ const downloadInstaRecapImage = ({
   standings = [],
   scorer,
   assister,
-  instaHandle = '@chongchong_fc',
+  instaHandle = '@yonsei_gsa.fc',
+  format = 'story',
   highlightNote = '',
   teamBibColors = {}
 }) => {
+  const isFeed = format === 'feed';
   const W = 540;
-  const H = 960;
+  const H = isFeed ? 540 : 960;
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = W * scale;
@@ -788,11 +790,11 @@ const downloadInstaRecapImage = ({
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
 
-  // 배경 그라데이션 (딥 네이비 × 인디고 리퀴드 글라스)
+  // 배경 그라데이션 (연세 로얄 블루 × 딥 네이비 리퀴드 글라스)
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#070B14');
-  bg.addColorStop(0.45, '#0F172A');
-  bg.addColorStop(1, '#1E1B4B');
+  bg.addColorStop(0, '#001E42');
+  bg.addColorStop(0.5, '#003876');
+  bg.addColorStop(1, '#0F172A');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
@@ -820,18 +822,18 @@ const downloadInstaRecapImage = ({
   ctx.fillStyle = '#60A5FA';
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('CHONGCHONG FC · MATCHDAY RECAP', W / 2, 66);
+  ctx.fillText('YONSEI GSA · CHONGCHONG FC', W / 2, isFeed ? 44 : 66);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 38px sans-serif';
-  ctx.fillText(date || 'MATCH RECAP', W / 2, 114);
+  ctx.font = isFeed ? '900 30px sans-serif' : '900 38px sans-serif';
+  ctx.fillText(date || 'MATCH RECAP', W / 2, isFeed ? 82 : 114);
 
   const locLine = (location || '구장 미정').split('\n')[0];
   ctx.fillStyle = '#CBD5E1';
-  ctx.font = '600 14px sans-serif';
-  ctx.fillText(`🏟️ ${locLine}  ·  👥 ${attendeeCount}명 참여`, W / 2, 148);
+  ctx.font = '600 13px sans-serif';
+  ctx.fillText(`🏟️ ${locLine}  ·  👥 ${attendeeCount}명 참여`, W / 2, isFeed ? 108 : 148);
 
-  let curY = 184;
+  let curY = isFeed ? 128 : 184;
 
   // 오늘의 MVP 카드
   drawRoundedRect(ctx, 36, curY, W - 72, 168, 28);
@@ -922,8 +924,8 @@ const downloadInstaRecapImage = ({
     curY += boxH + 20;
   }
 
-  // 라운드 결과 목록 (최대 6라운드)
-  if (rounds.length > 0) {
+  // 라운드 결과 목록 (스토리 모드에서 최대 6라운드)
+  if (!isFeed && rounds.length > 0) {
     const showRounds = rounds.slice(0, 6);
     const boxH = 58 + showRounds.length * 32;
     drawRoundedRect(ctx, 36, curY, W - 72, boxH, 26);
@@ -954,7 +956,7 @@ const downloadInstaRecapImage = ({
   }
 
   // 한 줄 코멘트 (있을 경우)
-  if (highlightNote && highlightNote.trim()) {
+  if (!isFeed && highlightNote && highlightNote.trim()) {
     drawRoundedRect(ctx, 36, curY, W - 72, 68, 22);
     ctx.fillStyle = 'rgba(59,130,246,0.14)';
     ctx.fill();
@@ -971,13 +973,13 @@ const downloadInstaRecapImage = ({
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
   ctx.font = 'bold 15px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(instaHandle || '@chongchong_fc', W / 2, H - 56);
+  ctx.fillText(instaHandle || '@yonsei_gsa.fc', W / 2, H - (isFeed ? 34 : 56));
 
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
   ctx.font = '600 11px sans-serif';
-  ctx.fillText('TOTAL FUTSAL CLUB · CHONGCHONG FC', W / 2, H - 34);
+  ctx.fillText('YONSEI GSA FUTSAL · CHONGCHONG FC', W / 2, H - (isFeed ? 16 : 34));
 
-  triggerCanvasDownload(canvas, `총총FC_${date}_인스타리캡.png`);
+  triggerCanvasDownload(canvas, `총총FC_${date}_인스타_${isFeed ? '피드' : '스토리'}.png`);
 };
 
 
@@ -1979,7 +1981,8 @@ export default function FutsalCloudApp() {
   const [editingMyProfile, setEditingMyProfile] = useState(false);
   const [venuePresets, setVenuePresets] = useState([]);
   const [showRecapModal, setShowRecapModal] = useState(false);
-  const [recapInstaHandle, setRecapInstaHandle] = useState('@chongchong_fc');
+  const [recapInstaHandle, setRecapInstaHandle] = useState('@yonsei_gsa.fc');
+  const [recapCardFormat, setRecapCardFormat] = useState('story');
   const [recapHighlightNote, setRecapHighlightNote] = useState('');
   const [copiedRecapText, setCopiedRecapText] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(900); // 15분
@@ -2108,7 +2111,7 @@ export default function FutsalCloudApp() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
-  const socialLinks = { instagram: 'https://www.instagram.com', youtube: '', kakao: '' };
+  const socialLinks = { instagram: 'https://www.instagram.com/yonsei_gsa.fc?fqnt=MXBrM290ejZwcDNnZA==', youtube: '', kakao: '' };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -7218,6 +7221,26 @@ export default function FutsalCloudApp() {
               </div>
 
               <div className="p-5 overflow-y-auto flex-1 space-y-4">
+                <div className={`flex gap-1.5 p-1 rounded-2xl ${darkMode ? 'bg-white/10' : 'bg-slate-100'}`}>
+                  {[
+                    { id: 'story', label: '📱 스토리용 (9:16)' },
+                    { id: 'feed', label: '🖼️ 피드용 (1:1)' }
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRecapCardFormat(opt.id)}
+                      className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${
+                        recapCardFormat === opt.id
+                          ? darkMode ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-blue-700 shadow-sm'
+                          : theme.textSub
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>인스타 계정 표기</label>
@@ -7228,7 +7251,7 @@ export default function FutsalCloudApp() {
                         setRecapInstaHandle(e.target.value);
                         try { localStorage.setItem('chong2_insta_handle', e.target.value); } catch (err) {}
                       }}
-                      placeholder="@chongchong_fc"
+                      placeholder="@yonsei_gsa.fc"
                       className={`${theme.input} w-full text-xs font-bold`}
                     />
                   </div>
@@ -7289,13 +7312,14 @@ export default function FutsalCloudApp() {
                       scorer: recapInfo.scorer,
                       assister: recapInfo.assister,
                       instaHandle: recapInstaHandle,
+                      format: recapCardFormat,
                       highlightNote: recapHighlightNote,
                       teamBibColors
                     })
                   }
                   className="flex-[1.5] py-3 rounded-2xl text-xs font-bold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-sm flex items-center justify-center gap-1.5"
                 >
-                  <Instagram size={15} /> 인스타 카드 저장 (9:16)
+                  <Instagram size={15} /> 인스타 카드 저장 ({recapCardFormat === 'feed' ? '1:1' : '9:16'})
                 </button>
               </div>
             </div>
