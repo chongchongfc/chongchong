@@ -2645,6 +2645,7 @@ export default function FutsalCloudApp() {
   const [sortConfig, setSortConfig] = useState({ key: 'dynamic_level', direction: 'desc' });
 
   const [isAdmin, setIsAdmin] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -2999,8 +3000,36 @@ export default function FutsalCloudApp() {
       setLoginPassword('');
     }
   };
+  useEffect(() => {
+    if (!confirmLogout) return;
+    const timer = setTimeout(() => setConfirmLogout(false), 3500);
+    return () => clearTimeout(timer);
+  }, [confirmLogout]);
+
   const handleLogout = async () => {
-    if (window.confirm('로그아웃 하시겠습니까?')) await supabase.auth.signOut();
+    if (!confirmLogout) {
+      setConfirmLogout(true);
+      return;
+    }
+    setConfirmLogout(false);
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (e) {
+      console.error('로그아웃 오류:', e);
+    }
+    try {
+      [localStorage, sessionStorage].forEach(storage => {
+        Object.keys(storage).forEach(k => {
+          if (k.startsWith('sb-') && k.endsWith('-auth-token')) {
+            storage.removeItem(k);
+          }
+        });
+      });
+    } catch (e) {}
+    setIsAdmin(false);
+    if (activeTab === 'attendance' || activeTab === 'members') {
+      setActiveTab('dashboard');
+    }
   };
 
   const handleToggleAttendance = async (pid) => {
@@ -4771,11 +4800,16 @@ export default function FutsalCloudApp() {
 
             {isAdmin ? (
               <button
+                type="button"
                 onClick={handleLogout}
-                className="flex items-center gap-1.5 bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap"
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                  confirmLogout
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'bg-rose-500/15 text-rose-500 hover:bg-rose-500/25'
+                }`}
               >
                 <LogOut size={14} />
-                <span className="hidden sm:inline">운영진 </span>로그아웃
+                {confirmLogout ? '한 번 더 탭' : (<><span className="hidden sm:inline">운영진 </span>로그아웃</>)}
               </button>
             ) : (
               <button
