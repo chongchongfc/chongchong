@@ -70,6 +70,17 @@ const formatMatchLocation = (mapQuery, detail) => {
   return `${q}\n${d}`;
 };
 
+// 투표 대상 + 게스트 초청 데이 파싱/조합 (기존 vote_gender 컬럼 호환)
+const parseVoteSetting = (raw) => {
+  const text = String(raw || 'all');
+  const isGuestDay = text.endsWith(':guest');
+  const gender = isGuestDay ? (text.replace(/:guest$/, '') || 'all') : text;
+  return { gender, isGuestDay };
+};
+
+const formatVoteSetting = (gender, isGuestDay) =>
+  isGuestDay ? `${gender || 'all'}:guest` : (gender || 'all');
+
 
 // 팀별 조끼(유니폼) 색상 팔레트
 const BIB_COLORS = [
@@ -1283,6 +1294,47 @@ const downloadMatchICS = (match) => {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  alert('📅 경기 일정 파일(.ics)이 다운로드되었습니다!\n다운로드된 파일을 열면 아이폰·갤럭시 기본 캘린더에 바로 등록됩니다.');
+};
+
+// 구글 캘린더 1초 바로 등록 링크 생성
+const getGoogleCalendarUrl = (match) => {
+  if (!match?.date) return '#';
+  const toGCal = (dateStr, timeStr = '19:00') => {
+    const [y, m, d] = String(dateStr).split('-');
+    const [hh, mm] = String(timeStr || '19:00').split(':');
+    return `${y}${m}${d}T${(hh || '19').padStart(2, '0')}${(mm || '00').padStart(2, '0')}00`;
+  };
+  const dates = `${toGCal(match.date, match.start_time || '19:00')}/${toGCal(match.date, match.end_time || '21:00')}`;
+  const loc = String(match.location || '미정').replace(/\n/g, ' ');
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: '⚽ 총총 FC 풋살 경기',
+    dates,
+    location: loc,
+    details: `총총 FC 풋살 경기 (${loc})\n경기 시작 10분 전 도착 권장!`,
+    ctz: 'Asia/Seoul'
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+};
+
+// 구장 주소에서 네이버 날씨 검색용 지역명(시/군/구/읍/면/동)만 추출
+const extractWeatherQuery = (rawLocation) => {
+  const text = String(rawLocation || '').replace(/[()\[\],·/]/g, ' ').trim();
+  if (!text || text === '미정') return '오늘 날씨';
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const regionTokens = tokens.filter(t => /[시군구읍면동가]$/.test(t) && t.length >= 2 && t.length <= 6);
+  if (regionTokens.length > 0) {
+    return `${regionTokens.slice(0, 2).join(' ')} 날씨`;
+  }
+  const majorAreas = [
+    '서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종',
+    '수원', '성남', '용인', '고양', '창원', '청주', '천안', '전주',
+    '원주', '춘천', '강릉', '신촌', '홍대', '강남', '잠실', '송도', '판교', '분당', '일산'
+  ];
+  const matched = tokens.find(t => majorAreas.some(area => t.startsWith(area)));
+  if (matched) return `${matched} 날씨`;
+  return '오늘 날씨';
 };
 
 const DdayBadge = ({ dday }) => {
@@ -2349,6 +2401,7 @@ export default function FutsalCloudApp() {
   const [matchLocationQuery, setMatchLocationQuery] = useState('');
   const [matchLocationDetail, setMatchLocationDetail] = useState('');
   const [voteGender, setVoteGender] = useState('all'); // all | 남성 | 여성
+  const [isGuestDay, setIsGuestDay] = useState(false);
   const [deadlineDate, setDeadlineDate] = useState(getTodayDateString());
   const [deadlineTime, setDeadlineTime] = useState('18:00');
   const [isInitialized, setIsInitialized] = useState(false);
@@ -2469,7 +2522,8 @@ export default function FutsalCloudApp() {
   const [arrowDrawModeTeam, setArrowDrawModeTeam] = useState(null);
   const [drawingArrow, setDrawingArrow] = useState(null);
   const [showGuideModal, setShowGuideModal] = useState(false);
-  const [guideChecklist, setGuideChecklist] = useState({ shoes: false, shin: false, water: false, uniform: false });
+  const [guideChecklist, setGuideChecklist] = useState({ shoes: false, water: false, uniform: false });
+  const [showCalMenu, setShowCalMenu] = useState(false);
   const [expiringStarsOnly, setExpiringStarsOnly] = useState(false);
   const [showTradeSim, setShowTradeSim] = useState(false);
   const [tradePlayerA, setTradePlayerA] = useState('');
@@ -2668,14 +2722,15 @@ export default function FutsalCloudApp() {
   };
 
   const getVoteTargetLabel = (value = voteGender) => {
-    if (value === '남성') return '남성 선수만';
-    if (value === '여성') return '여성 선수만';
+    const { gender } = parseVoteSetting(value);
+    if (gender === '남성') return '남성 선수만';
+    if (gender === '여성') return '여성 선수만';
     return '전체 선수';
   };
 
   const isPlayerAllowedForVote = (player) => {
     const schedule = schedules.find(s => s.date === selectedDate);
-    const restriction = schedule?.vote_gender || voteGender || 'all';
+    const { gender: restriction } = parseVoteSetting(schedule?.vote_gender || voteGender || 'all');
     return restriction === 'all' || player?.gender === restriction;
   };
 
@@ -2789,7 +2844,9 @@ export default function FutsalCloudApp() {
       const parsedInit = parseMatchLocation(initialSchedule.location);
       setMatchLocationQuery(parsedInit.mapQuery);
       setMatchLocationDetail(parsedInit.detail);
-      setVoteGender(initialSchedule.vote_gender || 'all');
+      const parsedInitVote = parseVoteSetting(initialSchedule.vote_gender);
+      setVoteGender(parsedInitVote.gender);
+      setIsGuestDay(parsedInitVote.isGuestDay);
       setDeadlineDate(initialSchedule.deadline_date || initialSchedule.date);
       setDeadlineTime(initialSchedule.deadline_time || '18:00');
       setHasParty(initialSchedule.has_party || false);
@@ -2810,7 +2867,9 @@ export default function FutsalCloudApp() {
     const parsedSched = parseMatchLocation(schedule.location);
     setMatchLocationQuery(parsedSched.mapQuery);
     setMatchLocationDetail(parsedSched.detail);
-    setVoteGender(schedule.vote_gender || 'all');
+    const parsedVote = parseVoteSetting(schedule.vote_gender);
+    setVoteGender(parsedVote.gender);
+    setIsGuestDay(parsedVote.isGuestDay);
     setDeadlineDate(schedule.deadline_date || schedule.date);
     setDeadlineTime(schedule.deadline_time || '18:00');
     setHasParty(schedule.has_party || false);
@@ -2826,6 +2885,7 @@ export default function FutsalCloudApp() {
       setMatchLocationQuery('');
       setMatchLocationDetail('');
       setVoteGender('all');
+      setIsGuestDay(false);
       setDeadlineDate(newDate);
       setDeadlineTime('18:00');
       setHasParty(false);
@@ -2854,7 +2914,7 @@ export default function FutsalCloudApp() {
       start_time: matchTimeStart,
       end_time: matchTimeEnd,
       location: normalizedLocation,
-      vote_gender: voteGender,
+      vote_gender: formatVoteSetting(voteGender, isGuestDay),
       deadline_date: deadlineDate,
       deadline_time: deadlineTime,
       has_party: hasParty,
@@ -3625,6 +3685,12 @@ export default function FutsalCloudApp() {
     } catch (e) {
       const ta = document.createElement('textarea');
       ta.value = accountText;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '0';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
@@ -5161,7 +5227,7 @@ export default function FutsalCloudApp() {
                                     네이버지도 <ExternalLink size={10} />
                                   </a>
                                   <a
-                                    href={`https://search.naver.com/search.naver?query=${encodeURIComponent(mapQuery + ' 날씨')}`}
+                                    href={`https://search.naver.com/search.naver?query=${encodeURIComponent(extractWeatherQuery(upcomingMatch.location))}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 transition-colors"
@@ -5185,6 +5251,11 @@ export default function FutsalCloudApp() {
                         <p className="text-sm font-bold text-indigo-500 mt-0.5">
                           {getVoteTargetLabel(upcomingMatch.vote_gender || 'all')}
                         </p>
+                        {parseVoteSetting(upcomingMatch.vote_gender).isGuestDay && (
+                          <span className="inline-block mt-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">
+                            🎉 게스트 초청 데이
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -5258,32 +5329,67 @@ export default function FutsalCloudApp() {
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={handleCopyAccount}
-                          className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-all active:scale-95 ${
-                            copiedAccount
-                              ? 'bg-emerald-500 text-white border-emerald-500'
-                              : darkMode
-                                ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
-                                : 'bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm'
-                          }`}
-                        >
-                          {copiedAccount ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedAccount ? '계좌 복사 완료!' : '참가비 계좌 복사 (카카오뱅크)'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleCopyAccount}
+                            className={`inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border min-w-[196px] whitespace-nowrap transition-colors ${
+                              copiedAccount
+                                ? 'bg-emerald-500 text-white border-emerald-500'
+                                : darkMode
+                                  ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
+                                  : 'bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm'
+                            }`}
+                          >
+                            {copiedAccount ? <Check size={13} className="shrink-0" /> : <Copy size={13} className="shrink-0" />}
+                            <span>{copiedAccount ? '계좌 복사 완료!' : '참가비 계좌 복사 (카카오뱅크)'}</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => downloadMatchICS(upcomingMatch)}
-                          className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-all active:scale-95 ${
-                            darkMode
-                              ? 'bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-400/30 text-indigo-300'
-                              : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-700'
-                          }`}
-                        >
-                          <Calendar size={13} /> 캘린더에 추가 (.ics)
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowCalMenu(prev => !prev)}
+                            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border whitespace-nowrap transition-colors ${
+                              showCalMenu
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : darkMode
+                                  ? 'bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-400/30 text-indigo-300'
+                                  : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-700'
+                            }`}
+                          >
+                            <Calendar size={13} /> 캘린더 등록 {showCalMenu ? '▲' : '▼'}
+                          </button>
+                        </div>
+
+                        {showCalMenu && (
+                          <div className={`w-full mt-1 p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+                            darkMode ? 'bg-white/5 border-white/10' : 'bg-indigo-50/60 border-indigo-200/70'
+                          }`}>
+                            <span className={`text-[11px] font-semibold ${theme.textSub}`}>
+                              사용 중인 캘린더 앱을 선택하세요
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <a
+                                href={getGoogleCalendarUrl(upcomingMatch)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
+                              >
+                                구글 캘린더 바로 등록 <ExternalLink size={11} />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => downloadMatchICS(upcomingMatch)}
+                                className={`inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-full border ${
+                                  darkMode
+                                    ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
+                                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                아이폰·기본 캘린더 (.ics 저장)
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -6301,30 +6407,30 @@ export default function FutsalCloudApp() {
           <div className="space-y-5">
             <Card title="이번 주 투표 · 경기 관리" subtitle="일정, 장소, 마감 시간 및 카카오톡 공지를 한 번에 관리하세요" darkMode={darkMode}>
               <div className="space-y-4">
-                <div className={`${theme.subcard} p-4 sm:p-5 space-y-4`}>
+                <div className={`${theme.subcard} p-3.5 sm:p-5 space-y-4 overflow-hidden`}>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 날짜</label>
                       <input
                         type="date"
-                        className={`${theme.input} w-full font-bold`}
+                        className={`${theme.input} w-full min-w-0 max-w-full font-bold`}
                         value={selectedDate}
                         onChange={e => handleScheduleDateChange(e.target.value)}
                       />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 시간</label>
-                      <div className="flex items-center gap-2">
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-2">
                         <input
                           type="time"
-                          className={`${theme.input} flex-1`}
+                          className={`${theme.input} w-full min-w-0 px-2 sm:px-3`}
                           value={matchTimeStart}
                           onChange={e => setMatchTimeStart(e.target.value)}
                         />
-                        <span className="text-slate-400 font-bold">~</span>
+                        <span className="text-slate-400 font-bold text-xs">~</span>
                         <input
                           type="time"
-                          className={`${theme.input} flex-1`}
+                          className={`${theme.input} w-full min-w-0 px-2 sm:px-3`}
                           value={matchTimeEnd}
                           onChange={e => setMatchTimeEnd(e.target.value)}
                         />
@@ -6333,7 +6439,7 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t ${theme.divider}`}>
-                    <div className="md:col-span-2 space-y-2.5">
+                    <div className="md:col-span-2 min-w-0 space-y-2.5">
                       {/* 자주 가는 구장 원클릭 프리셋 */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`text-[11px] font-bold ${theme.textSub}`}>📍 구장 프리셋:</span>
@@ -6380,8 +6486,8 @@ export default function FutsalCloudApp() {
                         </label>
                         <input
                           type="text"
-                          placeholder="예: 원주 풋살파크 (카카오맵·네이버지도 검색에 그대로 사용됩니다)"
-                          className={`${theme.input} w-full`}
+                          placeholder="예: 원주 풋살파크 (지도 검색용)"
+                          className={`${theme.input} w-full min-w-0 max-w-full`}
                           value={matchLocationQuery}
                           onChange={e => {
                             const val = e.target.value;
@@ -6397,7 +6503,7 @@ export default function FutsalCloudApp() {
                         <input
                           type="text"
                           placeholder="예: B구장 / 옥상 주차장 입구 옆"
-                          className={`${theme.input} w-full`}
+                          className={`${theme.input} w-full min-w-0 max-w-full`}
                           value={matchLocationDetail}
                           onChange={e => {
                             const val = e.target.value;
@@ -6407,17 +6513,34 @@ export default function FutsalCloudApp() {
                         />
                       </div>
                     </div>
-                    <div>
-                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>투표 대상</label>
-                      <select
-                        className={`${theme.input} w-full font-semibold`}
-                        value={voteGender}
-                        onChange={e => setVoteGender(e.target.value)}
+                    <div className="min-w-0 space-y-2.5">
+                      <div>
+                        <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>투표 대상</label>
+                        <select
+                          className={`${theme.input} w-full font-semibold`}
+                          value={voteGender}
+                          onChange={e => setVoteGender(e.target.value)}
+                        >
+                          <option value="all">전체 선수</option>
+                          <option value="남성">남성 선수만</option>
+                          <option value="여성">여성 선수만</option>
+                        </select>
+                      </div>
+                      <label
+                        className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl border cursor-pointer select-none transition-all ${
+                          isGuestDay
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600'
+                            : darkMode ? 'bg-white/5 border-white/10 text-slate-300' : 'bg-white/80 border-slate-200 text-slate-600'
+                        }`}
                       >
-                        <option value="all">전체 선수</option>
-                        <option value="남성">남성 선수만</option>
-                        <option value="여성">여성 선수만</option>
-                      </select>
+                        <input
+                          type="checkbox"
+                          checked={isGuestDay}
+                          onChange={e => setIsGuestDay(e.target.checked)}
+                          className="w-4 h-4 rounded accent-emerald-600 shrink-0"
+                        />
+                        <span className="text-xs font-bold">🎉 게스트 초청 데이</span>
+                      </label>
                     </div>
                   </div>
 
@@ -8360,17 +8483,19 @@ export default function FutsalCloudApp() {
             )}
 
             <div className={`p-4 border-t ${theme.divider} shrink-0 space-y-2`}>
-              <button
-                onClick={() => {
-                  if (voteGender === '남성' || voteGender === '여성') {
-                    setGuestForm(prev => ({ ...prev, gender: voteGender }));
-                  }
-                  setShowGuestModal(true);
-                }}
-                className="w-full bg-emerald-500/15 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 py-2.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <UserPlus size={16} /> 내 지인(게스트) 투표 명단에 추가하기
-              </button>
+              {isGuestDay && (
+                <button
+                  onClick={() => {
+                    if (voteGender === '남성' || voteGender === '여성') {
+                      setGuestForm(prev => ({ ...prev, gender: voteGender }));
+                    }
+                    setShowGuestModal(true);
+                  }}
+                  className="w-full bg-emerald-500/15 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 py-2.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <UserPlus size={16} /> 내 지인(게스트) 투표 명단에 추가하기
+                </button>
+              )}
               <button
                 onClick={() => {
                   alert('투표가 안전하게 저장되었습니다.\n창을 닫고 최신 상태로 새로고침합니다.');
@@ -8566,10 +8691,9 @@ export default function FutsalCloudApp() {
 
               <div className={`${theme.subcard} p-4 space-y-2`}>
                 <h3 className={`font-extrabold ${theme.textTitle}`}>🎒 경기 전 준비물 체크리스트</h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
-                    { key: 'shoes', label: '풋살화 (TF 터프화)' },
-                    { key: 'shin', label: '정강이보호대 (권장)' },
+                    { key: 'shoes', label: '풋살화' },
                     { key: 'water', label: '개인 물 · 수건' },
                     { key: 'uniform', label: '편한 운동복' }
                   ].map(item => (
