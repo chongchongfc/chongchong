@@ -9,7 +9,8 @@ import {
   LogIn, LogOut, Star, Clock, Bell, Download, UserPlus,
   PieChart as PieChartIcon, TrendingUp, Settings, Send, Crown, Home,
   ThumbsUp, AlertTriangle, Search, MapPin, ChevronRight, Check, Lock,
-  Sun, Moon, Camera, Sparkles, Flame, CreditCard, Zap
+  Sun, Moon, Camera, Sparkles, Flame, CreditCard, Zap,
+  Copy, ExternalLink, Megaphone
 } from 'lucide-react';
 import {
   Radar, RadarChart, PolarGrid, PolarAngleAxis,
@@ -23,6 +24,31 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
+
+// 업데이트 공지 버전 및 내역
+const APP_UPDATE_VERSION = '2026.12.2';
+const APP_UPDATE_NOTES = [
+  {
+    badge: 'NEW',
+    title: '전광판 팀별 로스터 연동 & 라운드 기록기',
+    desc: '배정된 팀(팀1~팀4)을 선택하면 소속 선수 명단이 바로 표시되어 +골/+어시로 즉시 기록하고, 1R·2R 라운드별 스코어를 저장할 수 있어요.'
+  },
+  {
+    badge: 'NEW',
+    title: '실시간 카운트다운 · 계좌 복사 · 구장 길찾기',
+    desc: '홈 화면에서 투표 마감/경기 시작 카운트다운을 확인하고, 참가비 계좌 복사와 카카오맵·네이버지도 길찾기를 원클릭으로 이용할 수 있어요.'
+  },
+  {
+    badge: 'NEW',
+    title: '지난 경기 아카이브 & 홈 긴급 공지 배너',
+    desc: '팀/기록 탭에서 최근 경기 날짜 칩을 눌러 지난 팀 구성과 기록을 빠르게 조회하고, 홈 상단에서 우천·구장 변경 공지를 바로 확인할 수 있어요.'
+  },
+  {
+    badge: 'UPGRADE',
+    title: '리퀴드 글라스 UI · 다크모드 · 30종 업적 & 1:1 비교',
+    desc: 'FC 홀로그램 선수 카드 PNG 저장, 30종 티어 업적, 1:1 선수 비교 레이더, 커스텀 공유 안내 멘트 편집 기능이 모두 적용되었어요.'
+  }
+];
 
 // Apple Liquid Glass × Samsung One UI 라이트/다크 테마 토큰
 const getTheme = (dark) => ({
@@ -1655,6 +1681,15 @@ export default function FutsalCloudApp() {
   const [liveScorerId, setLiveScorerId] = useState('');
   const [liveAssisterId, setLiveAssisterId] = useState('');
   const [liveGoalEvents, setLiveGoalEvents] = useState([]);
+  const [liveRounds, setLiveRounds] = useState([]);
+  const [localRosterStats, setLocalRosterStats] = useState({});
+  const [liveToast, setLiveToast] = useState('');
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [urgentNotice, setUrgentNotice] = useState({ text: '', type: 'info', updatedAt: '' });
+  const [showNoticeEditor, setShowNoticeEditor] = useState(false);
+  const [noticeDraft, setNoticeDraft] = useState({ text: '', type: 'info' });
   const [timerSeconds, setTimerSeconds] = useState(900); // 15분
   const [isTimerRunning, setIsTimerRunning] = useState(false);
 
@@ -1768,6 +1803,7 @@ export default function FutsalCloudApp() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareTemplate, setShareTemplate] = useState('기본형');
   const [customShareTitle, setCustomShareTitle] = useState('');
+  const [customShareMessage, setCustomShareMessage] = useState('안녕하세요 총총FC 여러분!\n이번 경기 안내드립니다 ⚽');
   const [showGuestModal, setShowGuestModal] = useState(false);
   const [guestForm, setGuestForm] = useState({ name: '', gender: '남성', inviter: '', level: 5 });
   const [showGuestsInList, setShowGuestsInList] = useState(false);
@@ -1785,12 +1821,24 @@ export default function FutsalCloudApp() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('vote') === 'true') {
-        const d = params.get('date');
-        if (d) setSelectedDate(d);
-        setShowVoteModal(true);
+      const d = params.get('date');
+      if (d) {
+        setSelectedDate(d);
+        setActiveTab('dashboard');
       }
+      try {
+        const dismissedVer = localStorage.getItem('chong2_update_dismissed');
+        if (dismissedVer !== APP_UPDATE_VERSION) {
+          setShowUpdateModal(true);
+        }
+        const savedNotice = localStorage.getItem('chong2_urgent_notice');
+        if (savedNotice) {
+          const parsed = JSON.parse(savedNotice);
+          if (parsed && typeof parsed.text === 'string') setUrgentNotice(parsed);
+        }
+      } catch (e) {}
     }
+    const tickId = setInterval(() => setNowTick(Date.now()), 30000);
     const script = document.createElement('script');
     script.src = 'https://t1.kakaocdn.net/kakao_js_sdk/2.7.2/kakao.min.js';
     script.async = true;
@@ -1806,7 +1854,20 @@ export default function FutsalCloudApp() {
       xlsxScript.async = true;
       document.head.appendChild(xlsxScript);
     }
+    return () => clearInterval(tickId);
   }, []);
+
+  // 날짜별 전광판 라운드 기록 로드
+  useEffect(() => {
+    if (typeof window === 'undefined' || !selectedDate) return;
+    try {
+      const savedRounds = localStorage.getItem(`chong2_rounds_${selectedDate}`);
+      setLiveRounds(savedRounds ? JSON.parse(savedRounds) : []);
+    } catch (e) {
+      setLiveRounds([]);
+    }
+    setLocalRosterStats({});
+  }, [selectedDate]);
 
   const formatKakaoDate = (dateStr) => {
     if (!dateStr) return { m: '', d: '', day: '' };
@@ -1842,7 +1903,8 @@ export default function FutsalCloudApp() {
 
     if (type === '커스텀') {
       const customTitle = customShareTitle.trim() || '커스텀 제목을 입력해주세요';
-      return `[🏁 ${customTitle}]\n\n안녕하세요 총총FC 여러분\n${match.m}월 ${match.d}일 경기 안내드립니다!\n\n📅 일시\n${match.m}월 ${match.d}일 (${match.day}) ${matchTimeStart}~${matchTimeEnd} 경기\n\n⚽️ 구장위치\n${venueText}\n\n👥 투표 대상\n${voteTargetText}${partyText}\n\n💰 참가비:\n* 스타즈: 면제\n* 일반회원: 10,000원\n\n🏦 참가비는 '79422633613 카카오뱅크'로 입금 부탁드립니다.\n\n⏰ 마감: ${dead.m}월 ${dead.d}일 ${deadlineTime}까지\n\n* 일반회원은 입금완료 시 참석 확정입니다!`;
+      const customIntro = customShareMessage.trim() || `안녕하세요 총총FC 여러분\n${match.m}월 ${match.d}일 경기 안내드립니다!`;
+      return `[🏁 ${customTitle}]\n\n${customIntro}\n\n📅 일시\n${match.m}월 ${match.d}일 (${match.day}) ${matchTimeStart}~${matchTimeEnd} 경기\n\n⚽️ 구장위치\n${venueText}\n\n👥 투표 대상\n${voteTargetText}${partyText}\n\n💰 참가비:\n* 스타즈: 면제\n* 일반회원: 10,000원\n\n🏦 참가비는 '79422633613 카카오뱅크'로 입금 부탁드립니다.\n\n⏰ 마감: ${dead.m}월 ${dead.d}일 ${deadlineTime}까지\n\n* 일반회원은 입금완료 시 참석 확정입니다!`;
     }
 
     return `[🏁 총총 FC 풋살 모임 투표 안내‼️]\n\n안녕하세요 총총FC 여러분\n${match.m}월 ${match.d}일 경기 안내드립니다!\n\n📅 일시\n${match.m}월 ${match.d}일 (${match.day}) ${matchTimeStart}~${matchTimeEnd} 경기\n\n⚽️ 구장위치\n${venueText}\n\n👥 투표 대상\n${voteTargetText}${partyText}\n\n💰 참가비:\n* 스타즈: 면제\n* 일반회원: 10,000원\n\n🏦 참가비는 '79422633613 카카오뱅크'로 입금 부탁드립니다.\n\n⏰ 마감: ${dead.m}월 ${dead.d}일 ${deadlineTime}까지\n\n* 일반회원은 입금완료 시 참석 확정입니다!`;
@@ -1854,7 +1916,7 @@ export default function FutsalCloudApp() {
     }
 
     if (window.Kakao && window.Kakao.isInitialized()) {
-      const magicLinkUrl = `${window.location.origin}${window.location.pathname}?vote=true&date=${selectedDate}`;
+      const magicLinkUrl = `${window.location.origin}${window.location.pathname}?date=${selectedDate}`;
       const text = getShareText(shareTemplate);
       window.Kakao.Share.sendDefault({
         objectType: 'text',
@@ -2755,6 +2817,145 @@ export default function FutsalCloudApp() {
     });
   };
 
+  // 참가비 계좌 복사
+  const handleCopyAccount = async () => {
+    const accountText = '79422633613 카카오뱅크';
+    try {
+      await navigator.clipboard.writeText(accountText);
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = accountText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedAccount(true);
+    setTimeout(() => setCopiedAccount(false), 2000);
+  };
+
+  // 긴급 공지 저장/삭제
+  const handleSaveUrgentNotice = () => {
+    const next = {
+      text: noticeDraft.text.trim(),
+      type: noticeDraft.type || 'info',
+      updatedAt: new Date().toLocaleDateString('ko-KR')
+    };
+    setUrgentNotice(next);
+    try {
+      if (next.text) localStorage.setItem('chong2_urgent_notice', JSON.stringify(next));
+      else localStorage.removeItem('chong2_urgent_notice');
+    } catch (e) {}
+    setShowNoticeEditor(false);
+  };
+
+  const handleClearUrgentNotice = () => {
+    setUrgentNotice({ text: '', type: 'info', updatedAt: '' });
+    try { localStorage.removeItem('chong2_urgent_notice'); } catch (e) {}
+    setShowNoticeEditor(false);
+  };
+
+  // 실시간 카운트다운 포맷터
+  const getCountdownInfo = (dateStr, timeStr) => {
+    if (!dateStr || !timeStr) return null;
+    const target = new Date(`${dateStr}T${timeStr}:00`).getTime();
+    if (Number.isNaN(target)) return null;
+    const diffMs = target - nowTick;
+    if (diffMs <= 0) return { passed: true, label: '마감/시작됨', urgent: false };
+    const totalMins = Math.floor(diffMs / 60000);
+    const days = Math.floor(totalMins / (60 * 24));
+    const hours = Math.floor((totalMins % (60 * 24)) / 60);
+    const mins = totalMins % 60;
+    const urgent = totalMins <= 180;
+    if (days > 0) return { passed: false, label: `${days}일 ${hours}시간 남음`, urgent };
+    if (hours > 0) return { passed: false, label: `${hours}시간 ${mins}분 남음`, urgent };
+    return { passed: false, label: `${Math.max(1, mins)}분 남음`, urgent: true };
+  };
+
+  // 전광판 팀 로스터에서 선수별 +골 / +어시 즉시 기록
+  const handleQuickRosterRecord = async (slot, teamNo, player, type) => {
+    if (type === 'goal') {
+      if (slot === 1) setScoreTeam1(prev => prev + 1);
+      else setScoreTeam2(prev => prev + 1);
+    }
+
+    const rec = records.find(r => r.date === selectedDate && String(r.player_id) === String(player.id));
+    if (isAdmin && linkLiveToDB && rec) {
+      const payload = type === 'goal'
+        ? { goals: Number(rec.goals || 0) + 1 }
+        : { assists: Number(rec.assists || 0) + 1 };
+      await supabase
+        .from('match_records')
+        .update(payload)
+        .eq('date', selectedDate)
+        .eq('player_id', rec.player_id);
+      fetchData();
+    } else {
+      setLocalRosterStats(prev => {
+        const cur = prev[player.id] || { goals: 0, assists: 0 };
+        return {
+          ...prev,
+          [player.id]: {
+            goals: cur.goals + (type === 'goal' ? 1 : 0),
+            assists: cur.assists + (type === 'assist' ? 1 : 0)
+          }
+        };
+      });
+    }
+
+    setLiveGoalEvents(prev => [
+      {
+        id: Date.now() + Math.random(),
+        time: formatTime(timerSeconds),
+        teamNo,
+        type,
+        scorerName: type === 'goal' ? player.name : null,
+        assisterName: type === 'assist' ? player.name : null
+      },
+      ...prev
+    ]);
+
+    setLiveToast(
+      type === 'goal'
+        ? `⚽ TEAM ${teamNo} ${player.name} 득점 기록!`
+        : `👟 TEAM ${teamNo} ${player.name} 어시스트 기록!`
+    );
+    setTimeout(() => setLiveToast(''), 2200);
+  };
+
+  // 전광판 현재 라운드 저장
+  const handleSaveLiveRound = () => {
+    const nextRoundNo = liveRounds.length + 1;
+    const roundEntry = {
+      id: Date.now(),
+      round: nextRoundNo,
+      teamA: liveTeamA,
+      teamB: liveTeamB,
+      scoreA: scoreTeam1,
+      scoreB: scoreTeam2,
+      events: liveGoalEvents.slice(0, 12),
+      savedAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+    };
+    const updated = [...liveRounds, roundEntry];
+    setLiveRounds(updated);
+    try {
+      localStorage.setItem(`chong2_rounds_${selectedDate}`, JSON.stringify(updated));
+    } catch (e) {}
+    setScoreTeam1(0);
+    setScoreTeam2(0);
+    setLiveGoalEvents([]);
+    setLiveToast(`🏁 ${nextRoundNo}R (TEAM ${liveTeamA} ${roundEntry.scoreA}:${roundEntry.scoreB} TEAM ${liveTeamB}) 저장 완료!`);
+    setTimeout(() => setLiveToast(''), 2500);
+  };
+
+  const handleDeleteLiveRound = (roundId) => {
+    const updated = liveRounds.filter(r => r.id !== roundId).map((r, i) => ({ ...r, round: i + 1 }));
+    setLiveRounds(updated);
+    try {
+      localStorage.setItem(`chong2_rounds_${selectedDate}`, JSON.stringify(updated));
+    } catch (e) {}
+  };
+
   // 전광판 '+' 클릭 → 실시간 득점/어시스트 기록 연동
   const handleLiveScorePlus = (slot) => {
     const teamNo = slot === 1 ? liveTeamA : liveTeamB;
@@ -3065,6 +3266,32 @@ export default function FutsalCloudApp() {
     2
   );
 
+  // 선택된 날짜에 실제 배정된 팀 목록 (예: 4팀이면 [1, 2, 3, 4])
+  const availableTeamsToday = useMemo(() => {
+    const assigned = Array.from(
+      new Set(
+        records
+          .filter(r => r.date === selectedDate && Number(r.team) > 0)
+          .map(r => Number(r.team))
+      )
+    ).sort((a, b) => a - b);
+    if (assigned.length >= 2) return assigned;
+    return Array.from({ length: maxTeamsToday }, (_, i) => i + 1);
+  }, [records, selectedDate, maxTeamsToday]);
+
+  // 지난 경기 아카이브용 최근 날짜 목록
+  const pastMatchDates = useMemo(() => {
+    const todayStr = getTodayDateString();
+    const dateSet = new Set();
+    schedules.forEach(s => {
+      if (s.is_completed || s.date < todayStr) dateSet.add(s.date);
+    });
+    records.forEach(r => {
+      if (r.date && r.date < todayStr) dateSet.add(r.date);
+    });
+    return Array.from(dateSet).sort((a, b) => (a < b ? 1 : -1)).slice(0, 12);
+  }, [schedules, records]);
+
   // 운영진 투표 관리 상단 입금/지각 요약
   const attendanceFeeSummary = useMemo(() => {
     const attendedPlayers = players.filter(p => tempAttendance.includes(p.id));
@@ -3213,6 +3440,18 @@ export default function FutsalCloudApp() {
 
           <div className="flex items-center gap-2">
             <button
+              onClick={() => setShowUpdateModal(true)}
+              className={`w-9 h-9 rounded-full border flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0 ${
+                darkMode
+                  ? 'bg-slate-800/80 border-white/15 text-blue-400 hover:bg-slate-800'
+                  : 'bg-white/80 border-slate-200/70 text-blue-600 hover:bg-white'
+              }`}
+              title="업데이트 공지 보기"
+            >
+              <Sparkles size={15} />
+            </button>
+
+            <button
               onClick={toggleDarkMode}
               className={`w-9 h-9 rounded-full border flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0 ${
                 darkMode
@@ -3293,7 +3532,7 @@ export default function FutsalCloudApp() {
       <nav
         className={`md:hidden fixed bottom-3.5 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-lg z-40 backdrop-blur-2xl border rounded-full p-1.5 overflow-x-auto ${
           darkMode
-            ? 'bg-slate-900/85 border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.55)]'
+            ? 'bg-slate-900/90 border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.55)]'
             : 'bg-white/80 border-white/90 shadow-[0_14px_38px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/5'
         }`}
       >
@@ -3323,6 +3562,140 @@ export default function FutsalCloudApp() {
         {/* --- 0. 홈 (대시보드) --- */}
         {activeTab === 'dashboard' && (
           <div className="space-y-5">
+            {/* 홈 상단 긴급 공지 배너 */}
+            {(urgentNotice.text || isAdmin) && (
+              <div>
+                {urgentNotice.text ? (
+                  <div
+                    className={`backdrop-blur-xl border rounded-[22px] px-4 py-3.5 flex items-start justify-between gap-3 ${
+                      urgentNotice.type === 'urgent'
+                        ? darkMode
+                          ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                          : 'bg-rose-50/90 border-rose-200 text-rose-800'
+                        : urgentNotice.type === 'warning'
+                          ? darkMode
+                            ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                            : 'bg-amber-50/90 border-amber-200 text-amber-900'
+                          : darkMode
+                            ? 'bg-blue-500/15 border-blue-400/35 text-blue-200'
+                            : 'bg-blue-50/90 border-blue-200 text-blue-900'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="mt-0.5 shrink-0">
+                        <Megaphone size={17} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-black/10">
+                            {urgentNotice.type === 'urgent' ? '긴급 공지' : urgentNotice.type === 'warning' ? '안내 주의' : '클럽 공지'}
+                          </span>
+                          {urgentNotice.updatedAt && (
+                            <span className="text-[11px] opacity-70">{urgentNotice.updatedAt}</span>
+                          )}
+                        </div>
+                        <p className="text-sm font-bold mt-1 whitespace-pre-line break-words">{urgentNotice.text}</p>
+                      </div>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        onClick={() => {
+                          setNoticeDraft({ text: urgentNotice.text, type: urgentNotice.type });
+                          setShowNoticeEditor(prev => !prev);
+                        }}
+                        className="shrink-0 text-xs font-bold px-2.5 py-1 rounded-full bg-black/10 hover:bg-black/20 transition-colors"
+                      >
+                        수정
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  isAdmin && !showNoticeEditor && (
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => {
+                          setNoticeDraft({ text: '', type: 'info' });
+                          setShowNoticeEditor(true);
+                        }}
+                        className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-colors ${
+                          darkMode
+                            ? 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                            : 'bg-white/75 border-slate-200/80 text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        <Megaphone size={13} /> 홈 긴급 공지 등록
+                      </button>
+                    </div>
+                  )
+                )}
+
+                {isAdmin && showNoticeEditor && (
+                  <div className={`${theme.card} p-4 mt-2.5 space-y-3`}>
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-extrabold ${theme.textTitle} flex items-center gap-1.5`}>
+                        <Megaphone size={14} className="text-blue-500" /> 홈 상단 공지 배너 설정
+                      </span>
+                      <div className="flex gap-1">
+                        {[
+                          { id: 'info', label: '일반' },
+                          { id: 'warning', label: '주의' },
+                          { id: 'urgent', label: '긴급' }
+                        ].map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setNoticeDraft(prev => ({ ...prev, type: opt.id }))}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                              noticeDraft.type === opt.id
+                                ? opt.id === 'urgent'
+                                  ? 'bg-rose-500 text-white'
+                                  : opt.id === 'warning'
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-blue-600 text-white'
+                                : darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={noticeDraft.text}
+                      onChange={e => setNoticeDraft(prev => ({ ...prev, text: e.target.value }))}
+                      placeholder="예: 우천으로 인해 오늘 경기는 실내 B구장으로 변경되었습니다!"
+                      className={`${theme.input} w-full`}
+                    />
+                    <div className="flex justify-end gap-2">
+                      {urgentNotice.text && (
+                        <button
+                          type="button"
+                          onClick={handleClearUrgentNotice}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-rose-500/15 text-rose-500 hover:bg-rose-500/25"
+                        >
+                          배너 삭제
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowNoticeEditor(false)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold ${darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveUrgentNotice}
+                        className="px-4 py-1.5 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
+                      >
+                        공지 게시
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {previousGameMVPs && (
               <div
                 className={`backdrop-blur-xl border rounded-[24px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
@@ -3392,11 +3765,31 @@ export default function FutsalCloudApp() {
                       <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
                         <MapPin size={18} />
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className={`text-[11px] font-semibold ${theme.textSub}`}>구장 위치</p>
                         <p className={`text-sm font-bold ${theme.textTitle} mt-0.5 whitespace-pre-line`}>
                           {upcomingMatch.location || '미정'}
                         </p>
+                        {upcomingMatch.location && upcomingMatch.location.trim() !== '미정' && (
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            <a
+                              href={`https://map.kakao.com/link/search/${encodeURIComponent(upcomingMatch.location.trim())}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#FEE500]/90 hover:bg-[#FEE500] text-[#191919] transition-colors"
+                            >
+                              카카오맵 <ExternalLink size={10} />
+                            </a>
+                            <a
+                              href={`https://map.naver.com/p/search/${encodeURIComponent(upcomingMatch.location.trim())}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors"
+                            >
+                              네이버지도 <ExternalLink size={10} />
+                            </a>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -3454,6 +3847,51 @@ export default function FutsalCloudApp() {
                       </div>
                     )}
                   </div>
+
+                  {/* 실시간 카운트다운 + 참가비 계좌 복사 원클릭 바 */}
+                  {(() => {
+                    const voteCd = getCountdownInfo(upcomingMatch.deadline_date, upcomingMatch.deadline_time);
+                    const matchCd = getCountdownInfo(upcomingMatch.date, upcomingMatch.start_time);
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {voteCd && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-bold px-3 py-1 rounded-full ${
+                                voteCd.passed
+                                  ? darkMode ? 'bg-white/10 text-slate-400' : 'bg-slate-200/80 text-slate-600'
+                                  : voteCd.urgent
+                                    ? 'bg-rose-500/15 text-rose-500 ring-1 ring-rose-500/30'
+                                    : 'bg-blue-500/15 text-blue-500'
+                              }`}
+                            >
+                              <Clock size={12} /> {voteCd.passed ? '투표 마감됨' : `투표 마감 ${voteCd.label}`}
+                            </span>
+                          )}
+                          {matchCd && !matchCd.passed && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-500">
+                              ⚽ 경기 시작 {matchCd.label}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleCopyAccount}
+                          className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-all active:scale-95 ${
+                            copiedAccount
+                              ? 'bg-emerald-500 text-white border-emerald-500'
+                              : darkMode
+                                ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
+                                : 'bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm'
+                          }`}
+                        >
+                          {copiedAccount ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedAccount ? '계좌 복사 완료!' : '참가비 계좌 복사 (카카오뱅크)'}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <p className="text-xs font-semibold text-rose-500 flex items-center gap-1.5">
@@ -3563,170 +4001,320 @@ export default function FutsalCloudApp() {
           </div>
         )}
 
-        {/* --- 실전 전광판 탭 (실시간 득점/어시스트 연동 포함) --- */}
-        {activeTab === 'live_board' && (
-          <div className="space-y-4">
-            <div
-              className="text-white p-6 sm:p-10 rounded-[32px] shadow-[0_24px_60px_rgba(15,23,42,0.35)] border border-white/15 flex flex-col items-center relative overflow-hidden"
-              style={{
-                background: 'linear-gradient(145deg, #0f172a 0%, #111827 55%, #1e1b4b 100%)'
-              }}
-            >
-              <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
-                <span className="text-xs font-bold tracking-widest uppercase text-slate-300 bg-white/10 backdrop-blur-md px-3.5 py-1 rounded-full border border-white/15">
-                  LIVE SCOREBOARD · {selectedDate}
-                </span>
-                {isAdmin && (
+        {/* --- 실전 전광판 탭 (모바일 최적화 + 팀별 로스터 득점/어시 + 라운드 기록기) --- */}
+        {activeTab === 'live_board' && (() => {
+          const teamARoster = records
+            .filter(r => r.date === selectedDate && Number(r.team) === Number(liveTeamA))
+            .map(r => {
+              const p = players.find(pl => pl.id === r.player_id);
+              return p ? { ...p, recGoals: Number(r.goals || 0), recAssists: Number(r.assists || 0) } : null;
+            })
+            .filter(Boolean);
+
+          const teamBRoster = records
+            .filter(r => r.date === selectedDate && Number(r.team) === Number(liveTeamB))
+            .map(r => {
+              const p = players.find(pl => pl.id === r.player_id);
+              return p ? { ...p, recGoals: Number(r.goals || 0), recAssists: Number(r.assists || 0) } : null;
+            })
+            .filter(Boolean);
+
+          return (
+            <div className="space-y-4">
+              <div
+                className="text-white p-4 sm:p-8 rounded-[28px] sm:rounded-[32px] shadow-[0_24px_60px_rgba(15,23,42,0.35)] border border-white/15 flex flex-col items-center relative overflow-hidden"
+                style={{
+                  background: 'linear-gradient(145deg, #0f172a 0%, #111827 55%, #1e1b4b 100%)'
+                }}
+              >
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <span className="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-slate-300 bg-white/10 backdrop-blur-md px-3 py-1 rounded-full border border-white/15">
+                    LIVE · {selectedDate} · {liveRounds.length + 1}R
+                  </span>
+                  {isAdmin && (
+                    <button
+                      onClick={() => setLinkLiveToDB(prev => !prev)}
+                      className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold px-3 py-1.5 rounded-full border transition-all ${
+                        linkLiveToDB
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                          : 'bg-white/10 border-white/15 text-slate-400'
+                      }`}
+                    >
+                      <Zap size={13} /> {linkLiveToDB ? 'DB 자동 반영 ON' : 'DB 반영 OFF'}
+                    </button>
+                  )}
+                </div>
+
+                {liveToast && (
+                  <div className="mb-3 px-4 py-1.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+                    {liveToast}
+                  </div>
+                )}
+
+                <div className="text-5xl sm:text-[6.5rem] font-black leading-none tracking-tight tabular-nums text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.35)] mb-5">
+                  {formatTime(timerSeconds)}
+                </div>
+
+                <div className="flex flex-wrap justify-center items-center gap-1.5 sm:gap-2 mb-6">
                   <button
-                    onClick={() => setLinkLiveToDB(prev => !prev)}
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-all ${
-                      linkLiveToDB
-                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                        : 'bg-white/10 border-white/15 text-slate-400'
+                    onClick={() => setTimerSeconds(prev => Math.max(0, prev - 60))}
+                    className="px-3.5 py-2 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
+                  >
+                    -1분
+                  </button>
+                  <button
+                    onClick={() => setTimerSeconds(prev => prev + 60)}
+                    className="px-3.5 py-2 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
+                  >
+                    +1분
+                  </button>
+                  <button
+                    onClick={() => setTimerSeconds(900)}
+                    className="px-3.5 py-2 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full text-xs font-bold text-slate-300 transition-colors"
+                  >
+                    15분 리셋
+                  </button>
+                  <button
+                    onClick={() => setIsTimerRunning(!isTimerRunning)}
+                    className={`px-6 py-2 rounded-full font-extrabold text-xs sm:text-sm transition-all active:scale-95 ${
+                      isTimerRunning
+                        ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_8px_24px_rgba(244,63,94,0.4)]'
+                        : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-[0_8px_24px_rgba(52,211,153,0.35)]'
                     }`}
                   >
-                    <Zap size={13} /> {linkLiveToDB ? '득점·어시 DB 연동 ON' : 'DB 연동 OFF'}
+                    {isTimerRunning ? '일시정지' : '타이머 시작'}
                   </button>
-                )}
-              </div>
-
-              <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tracking-tight tabular-nums text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.35)] mb-6">
-                {formatTime(timerSeconds)}
-              </div>
-
-              <div className="flex flex-wrap justify-center items-center gap-2 mb-8">
-                <button
-                  onClick={() => setTimerSeconds(prev => Math.max(0, prev - 60))}
-                  className="px-4 py-2.5 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
-                >
-                  -1분
-                </button>
-                <button
-                  onClick={() => setTimerSeconds(prev => prev + 60)}
-                  className="px-4 py-2.5 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
-                >
-                  +1분
-                </button>
-                <button
-                  onClick={() => setTimerSeconds(900)}
-                  className="px-4 py-2.5 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full text-xs font-bold text-slate-300 transition-colors"
-                >
-                  15분 리셋
-                </button>
-                <button
-                  onClick={() => setIsTimerRunning(!isTimerRunning)}
-                  className={`px-7 py-2.5 rounded-full font-extrabold text-sm transition-all active:scale-95 ${
-                    isTimerRunning
-                      ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_8px_24px_rgba(244,63,94,0.4)]'
-                      : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-[0_8px_24px_rgba(52,211,153,0.35)]'
-                  }`}
-                >
-                  {isTimerRunning ? '일시정지' : '타이머 시작'}
-                </button>
-              </div>
-
-              <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-8 max-w-2xl">
-                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
-                  <select
-                    value={liveTeamA}
-                    onChange={e => setLiveTeamA(Number(e.target.value))}
-                    className="bg-transparent text-sm sm:text-base font-bold text-sky-400 mb-2 text-center outline-none cursor-pointer"
-                  >
-                    {Array.from({ length: maxTeamsToday }).map((_, idx) => (
-                      <option key={idx + 1} value={idx + 1} className="bg-slate-900 text-white">
-                        TEAM {idx + 1}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tabular-nums mb-5">{scoreTeam1}</div>
-                  <div className="flex gap-2.5">
-                    <button
-                      onClick={() => setScoreTeam1(Math.max(0, scoreTeam1 - 1))}
-                      className="w-11 h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-xl transition-colors"
-                    >
-                      -
-                    </button>
-                    <button
-                      onClick={() => handleLiveScorePlus(1)}
-                      className="w-16 h-11 bg-blue-500 hover:bg-blue-400 rounded-full font-black text-2xl shadow-[0_6px_20px_rgba(59,130,246,0.45)] transition-all active:scale-95"
-                    >
-                      +
-                    </button>
-                  </div>
                 </div>
 
-                <div className="text-2xl sm:text-3xl font-black text-slate-500">VS</div>
-
-                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
-                  <select
-                    value={liveTeamB}
-                    onChange={e => setLiveTeamB(Number(e.target.value))}
-                    className="bg-transparent text-sm sm:text-base font-bold text-rose-400 mb-2 text-center outline-none cursor-pointer"
-                  >
-                    {Array.from({ length: maxTeamsToday }).map((_, idx) => (
-                      <option key={idx + 1} value={idx + 1} className="bg-slate-900 text-white">
-                        TEAM {idx + 1}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tabular-nums mb-5">{scoreTeam2}</div>
-                  <div className="flex gap-2.5">
-                    <button
-                      onClick={() => setScoreTeam2(Math.max(0, scoreTeam2 - 1))}
-                      className="w-11 h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-xl transition-colors"
-                    >
-                      -
-                    </button>
-                    <button
-                      onClick={() => handleLiveScorePlus(2)}
-                      className="w-16 h-11 bg-rose-500 hover:bg-rose-400 rounded-full font-black text-2xl shadow-[0_6px_20px_rgba(244,63,94,0.45)] transition-all active:scale-95"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  if (window.confirm('점수와 라이브 득점 로그를 초기화할까요?')) {
-                    setScoreTeam1(0);
-                    setScoreTeam2(0);
-                    setLiveGoalEvents([]);
-                  }
-                }}
-                className="mt-8 text-xs font-semibold text-slate-400 hover:text-white transition-colors"
-              >
-                스코어 초기화
-              </button>
-            </div>
-
-            {liveGoalEvents.length > 0 && (
-              <Card title="⚡ 실시간 득점 타임라인" subtitle="전광판에서 바로 반영된 기록" darkMode={darkMode}>
-                <div className="space-y-2">
-                  {liveGoalEvents.map(ev => (
-                    <div key={ev.id} className={`${theme.subcard} px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm`}>
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-xs text-slate-400">{ev.time}</span>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
-                          TEAM {ev.teamNo}
-                        </span>
-                        <span className={`font-bold ${theme.textTitle}`}>⚽ {ev.scorerName}</span>
-                      </div>
-                      {ev.assisterName && (
-                        <span className={`text-xs ${theme.textSub}`}>👟 도움: {ev.assisterName}</span>
-                      )}
+                {/* 반응형 스코어보드 (모바일 2열 균등 배치로 TEAM 2 잘림 완전 방지) */}
+                <div className="w-full grid grid-cols-2 sm:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-6 max-w-3xl">
+                  {/* TEAM A */}
+                  <div className="min-w-0 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[22px] sm:rounded-[28px] p-3 sm:p-6 flex flex-col items-center">
+                    <div className="flex flex-wrap justify-center gap-1 mb-2.5">
+                      {availableTeamsToday.map(tNo => (
+                        <button
+                          key={`a-${tNo}`}
+                          type="button"
+                          onClick={() => setLiveTeamA(tNo)}
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-all ${
+                            liveTeamA === tNo
+                              ? 'bg-sky-500 text-white shadow-sm'
+                              : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                          }`}
+                        >
+                          팀{tNo}
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              </Card>
-            )}
+                    <div className="text-xs sm:text-sm font-extrabold text-sky-400 mb-1">TEAM {liveTeamA}</div>
+                    <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam1}</div>
+                    <div className="flex items-center justify-center gap-2 w-full">
+                      <button
+                        onClick={() => setScoreTeam1(Math.max(0, scoreTeam1 - 1))}
+                        className="w-9 h-9 sm:w-11 sm:h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-lg sm:text-xl transition-colors shrink-0"
+                      >
+                        -
+                      </button>
+                      <button
+                        onClick={() => handleLiveScorePlus(1)}
+                        className="w-14 h-9 sm:w-16 sm:h-11 bg-blue-500 hover:bg-blue-400 rounded-full font-black text-xl sm:text-2xl shadow-[0_6px_20px_rgba(59,130,246,0.45)] transition-all active:scale-95 shrink-0"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
 
-            <div className={`${theme.card} px-5 py-3.5 text-center text-xs sm:text-sm font-medium ${theme.textSub}`}>
-              💡 운영진 로그인 상태에서 팀 배정이 완료되어 있으면 <strong className={theme.textTitle}>+ 버튼</strong>으로 득점·어시스트를 바로 DB에 반영할 수 있어요.
+                  <div className="hidden sm:flex items-center justify-center text-2xl sm:text-3xl font-black text-slate-500">
+                    VS
+                  </div>
+
+                  {/* TEAM B */}
+                  <div className="min-w-0 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[22px] sm:rounded-[28px] p-3 sm:p-6 flex flex-col items-center">
+                    <div className="flex flex-wrap justify-center gap-1 mb-2.5">
+                      {availableTeamsToday.map(tNo => (
+                        <button
+                          key={`b-${tNo}`}
+                          type="button"
+                          onClick={() => setLiveTeamB(tNo)}
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-all ${
+                            liveTeamB === tNo
+                              ? 'bg-rose-500 text-white shadow-sm'
+                              : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                          }`}
+                        >
+                          팀{tNo}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="text-xs sm:text-sm font-extrabold text-rose-400 mb-1">TEAM {liveTeamB}</div>
+                    <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam2}</div>
+                    <div className="flex items-center justify-center gap-2 w-full">
+                      <button
+                        onClick={() => setScoreTeam2(Math.max(0, scoreTeam2 - 1))}
+                        className="w-9 h-9 sm:w-11 sm:h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-lg sm:text-xl transition-colors shrink-0"
+                      >
+                        -
+                      </button>
+                      <button
+                        onClick={() => handleLiveScorePlus(2)}
+                        className="w-14 h-9 sm:w-16 sm:h-11 bg-rose-500 hover:bg-rose-400 rounded-full font-black text-xl sm:text-2xl shadow-[0_6px_20px_rgba(244,63,94,0.45)] transition-all active:scale-95 shrink-0"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 라운드 저장 & 초기화 컨트롤 */}
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleSaveLiveRound}
+                    className="px-4 py-2 rounded-full bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition-all active:scale-95"
+                  >
+                    🏁 {liveRounds.length + 1}R 결과 저장 & 다음 라운드
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('현재 라운드 점수와 라이브 득점 로그를 초기화할까요?')) {
+                        setScoreTeam1(0);
+                        setScoreTeam2(0);
+                        setLiveGoalEvents([]);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-full bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 transition-colors"
+                  >
+                    스코어 초기화
+                  </button>
+                </div>
+              </div>
+
+              {/* 팀별 출전 선수 명단 (선수 옆 +골 / +어시 버튼으로 즉시 기록) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[
+                  { slot: 1, teamNo: liveTeamA, roster: teamARoster, accent: 'sky' },
+                  { slot: 2, teamNo: liveTeamB, roster: teamBRoster, accent: 'rose' }
+                ].map(({ slot, teamNo, roster, accent }) => (
+                  <Card
+                    key={`roster-${slot}`}
+                    title={`TEAM ${teamNo} 선수 명단 (${roster.length}명)`}
+                    subtitle={isAdmin && linkLiveToDB ? '+골 / +어시 클릭 시 스코어와 DB에 즉시 반영' : '선수별 +골 / +어시 간편 기록'}
+                    darkMode={darkMode}
+                  >
+                    {roster.length === 0 ? (
+                      <p className={`text-xs ${theme.textSub} text-center py-5`}>
+                        팀/기록 탭에서 {selectedDate} 팀 배정을 완료하면 선수 명단이 자동으로 표시됩니다.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {roster.map(p => {
+                          const localDelta = localRosterStats[p.id] || { goals: 0, assists: 0 };
+                          const totalG = p.recGoals + localDelta.goals;
+                          const totalA = p.recAssists + localDelta.assists;
+                          return (
+                            <div
+                              key={p.id}
+                              className={`${theme.subcard} px-3.5 py-2.5 flex items-center justify-between gap-2`}
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    accent === 'sky' ? 'bg-sky-500' : 'bg-rose-500'
+                                  }`}
+                                />
+                                <span className={`font-bold text-sm truncate ${theme.textTitle}`}>{p.name}</span>
+                                {(totalG > 0 || totalA > 0) && (
+                                  <span className="text-[11px] font-bold text-blue-500 tabular-nums shrink-0">
+                                    {totalG > 0 ? `⚽${totalG}` : ''} {totalA > 0 ? `👟${totalA}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickRosterRecord(slot, teamNo, p, 'goal')}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold text-white transition-all active:scale-95 ${
+                                    accent === 'sky'
+                                      ? 'bg-blue-600 hover:bg-blue-700'
+                                      : 'bg-rose-500 hover:bg-rose-600'
+                                  }`}
+                                >
+                                  +골
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickRosterRecord(slot, teamNo, p, 'assist')}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 transition-all active:scale-95 ${darkMode ? 'text-emerald-400' : 'text-emerald-600'}`}
+                                >
+                                  +어시
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </Card>
+                ))}
+              </div>
+
+              {/* 라운드별 스코어 히스토리 */}
+              {liveRounds.length > 0 && (
+                <Card title={`🏁 ${selectedDate} 라운드 기록 (${liveRounds.length}R)`} subtitle="저장된 쿼터/라운드별 스코어" darkMode={darkMode}>
+                  <div className="space-y-2">
+                    {liveRounds.map(r => (
+                      <div key={r.id} className={`${theme.subcard} px-4 py-3 flex items-center justify-between gap-2`}>
+                        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                          <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+                            {r.round}R
+                          </span>
+                          <span className={`text-sm font-extrabold ${theme.textTitle} tabular-nums`}>
+                            TEAM {r.teamA} <span className="text-blue-500 mx-1">{r.scoreA}</span> : <span className="text-rose-500 mx-1">{r.scoreB}</span> TEAM {r.teamB}
+                          </span>
+                          <span className="text-[11px] text-slate-400">{r.savedAt}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLiveRound(r.id)}
+                          className="text-slate-400 hover:text-rose-500 p-1 rounded-full transition-colors shrink-0"
+                          title="라운드 삭제"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+
+              {liveGoalEvents.length > 0 && (
+                <Card title="⚡ 현재 라운드 득점·어시 타임라인" subtitle="전광판에서 바로 반영된 기록" darkMode={darkMode}>
+                  <div className="space-y-2">
+                    {liveGoalEvents.map(ev => (
+                      <div key={ev.id} className={`${theme.subcard} px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm`}>
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-xs text-slate-400">{ev.time}</span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
+                            TEAM {ev.teamNo}
+                          </span>
+                          {ev.scorerName ? (
+                            <span className={`font-bold ${theme.textTitle}`}>⚽ {ev.scorerName}</span>
+                          ) : (
+                            <span className={`font-bold text-emerald-500`}>👟 {ev.assisterName} (어시스트)</span>
+                          )}
+                        </div>
+                        {ev.scorerName && ev.assisterName && (
+                          <span className={`text-xs ${theme.textSub}`}>👟 도움: {ev.assisterName}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* --- 1. 선수 관리 --- */}
         {activeTab === 'players' && (
@@ -4455,6 +5043,42 @@ export default function FutsalCloudApp() {
                 )}
               </div>
             </div>
+
+            {/* 지난 경기 아카이브 빠른 조회 칩 */}
+            {pastMatchDates.length > 0 && (
+              <div className={`${theme.card} px-4 py-3 flex items-center gap-2 overflow-x-auto`}>
+                <span className={`text-xs font-extrabold ${theme.textSub} shrink-0 whitespace-nowrap`}>
+                  🗂️ 지난 경기
+                </span>
+                {upcomingMatch && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(upcomingMatch.date)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all shrink-0 ${
+                      selectedDate === upcomingMatch.date
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : darkMode ? 'bg-blue-500/15 text-blue-300 hover:bg-blue-500/25' : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                    }`}
+                  >
+                    🔜 예정 ({upcomingMatch.date.slice(5)})
+                  </button>
+                )}
+                {pastMatchDates.map(d => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setSelectedDate(d)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all shrink-0 tabular-nums ${
+                      selectedDate === d
+                        ? darkMode ? 'bg-white text-slate-900 shadow-sm' : 'bg-slate-900 text-white shadow-sm'
+                        : darkMode ? 'bg-white/10 text-slate-300 hover:bg-white/15' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {d.slice(5)}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* 실시간 팀 밸런스 격차 & 1초 스왑 안내 바 */}
             {(() => {
@@ -5232,18 +5856,31 @@ export default function FutsalCloudApp() {
               </div>
 
               {shareTemplate === '커스텀' && (
-                <div className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-2xl">
-                  <label className="block text-xs font-bold text-indigo-500 mb-2">✏️ 커스텀 공지 제목</label>
-                  <input
-                    type="text"
-                    value={customShareTitle}
-                    onChange={e => setCustomShareTitle(e.target.value)}
-                    placeholder="예: 총총 FC × OO대학교 친선전 안내‼️"
-                    maxLength={60}
-                    className={`${theme.input} w-full font-semibold`}
-                  />
-                  <p className="text-[11px] text-indigo-400 mt-1.5">
-                    제목만 바뀌며 날짜, 장소, 투표 대상, 참가비, 마감시간은 기본형과 동일하게 적용됩니다.
+                <div className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-2xl space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-indigo-500 mb-1.5">✏️ 커스텀 공지 제목</label>
+                    <input
+                      type="text"
+                      value={customShareTitle}
+                      onChange={e => setCustomShareTitle(e.target.value)}
+                      placeholder="예: 총총 FC × OO대학교 친선전 안내‼️"
+                      maxLength={60}
+                      className={`${theme.input} w-full font-semibold`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-indigo-500 mb-1.5">💬 안내 멘트 (직접 작성)</label>
+                    <textarea
+                      rows={3}
+                      value={customShareMessage}
+                      onChange={e => setCustomShareMessage(e.target.value)}
+                      placeholder="예: 안녕하세요 총총FC 여러분! 이번 경기는 특별 친선전으로 진행됩니다 ⚽"
+                      maxLength={300}
+                      className={`${theme.input} w-full leading-relaxed`}
+                    />
+                  </div>
+                  <p className="text-[11px] text-indigo-400">
+                    제목과 안내 멘트만 자유롭게 작성되며, 날짜·장소·투표 대상·참가비·계좌·마감시간은 자동으로 고정 입력됩니다.
                   </p>
                 </div>
               )}
@@ -5651,6 +6288,71 @@ export default function FutsalCloudApp() {
                 className={`w-full py-3 rounded-2xl font-bold text-sm ${darkMode ? 'bg-white/10 text-slate-200' : 'bg-slate-200/80 text-slate-800'}`}
               >
                 닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- 업데이트 공지 팝업 (What's New) --- */}
+      {showUpdateModal && (
+        <div className={`${theme.modalBackdrop} z-[110]`}>
+          <div className={`${theme.modalSheet} w-full max-w-md max-h-[88vh]`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center shrink-0`}>
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
+                  <Sparkles size={16} />
+                </span>
+                <div>
+                  <h2 className={`text-base font-extrabold ${theme.textTitle}`}>총총 FC 업데이트 안내</h2>
+                  <p className={`text-[11px] font-semibold ${theme.textSub}`}>v{APP_UPDATE_VERSION} · 새로운 기능이 추가되었어요</p>
+                </div>
+              </div>
+              <button onClick={() => setShowUpdateModal(false)} className={theme.closeBtn}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-3">
+              {APP_UPDATE_NOTES.map((item, idx) => (
+                <div key={idx} className={`${theme.subcard} p-4`}>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                        item.badge === 'NEW'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-indigo-500/15 text-indigo-500'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                    <h3 className={`text-sm font-extrabold ${theme.textTitle}`}>{item.title}</h3>
+                  </div>
+                  <p className={`text-xs leading-relaxed ${theme.textSub}`}>{item.desc}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className={`p-4 border-t ${theme.divider} flex gap-2 shrink-0`}>
+              <button
+                type="button"
+                onClick={() => {
+                  try { localStorage.setItem('chong2_update_dismissed', APP_UPDATE_VERSION); } catch (e) {}
+                  setShowUpdateModal(false);
+                }}
+                className={`flex-1 py-3 rounded-2xl text-xs font-bold transition-colors ${
+                  darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                }`}
+              >
+                다시 보지 않기
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="flex-[1.5] py-3 rounded-2xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
+              >
+                확인했어요
               </button>
             </div>
           </div>
