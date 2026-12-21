@@ -5686,7 +5686,22 @@ export default function FutsalCloudApp() {
 
                 {/* 풀리그 대진표 스트립 */}
                 {liveSchedule.length > 0 && (
-                  <div className="w-full max-w-3xl mt-5 pt-4 border-t border-white/10">
+                  <div className="w-full max-w-3xl mt-5 pt-4 border-t border-white/10 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-300">📋 풀리그 대진표 ({liveSchedule.length}경기)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLiveSchedule([]);
+                          try { localStorage.removeItem(`chong2_schedule_${selectedDate}`); } catch (e) {}
+                          setLiveToast('대진표가 삭제되었습니다.');
+                          setTimeout(() => setLiveToast(''), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-[11px] font-bold transition-colors"
+                      >
+                        <X size={11} /> 대진표 삭제
+                      </button>
+                    </div>
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                       {liveSchedule.map((pair, idx) => {
                         const isDone = idx < liveRounds.length;
@@ -6409,28 +6424,28 @@ export default function FutsalCloudApp() {
               <div className="space-y-4">
                 <div className={`${theme.subcard} p-3.5 sm:p-5 space-y-4 overflow-hidden`}>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="min-w-0">
+                    <div className="min-w-0 overflow-hidden">
                       <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 날짜</label>
                       <input
                         type="date"
-                        className={`${theme.input} w-full min-w-0 max-w-full font-bold`}
+                        className={`${theme.input} block w-full min-w-0 max-w-full box-border appearance-none font-bold`}
                         value={selectedDate}
                         onChange={e => handleScheduleDateChange(e.target.value)}
                       />
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 overflow-hidden">
                       <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 시간</label>
                       <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-2">
                         <input
                           type="time"
-                          className={`${theme.input} w-full min-w-0 px-2 sm:px-3`}
+                          className={`${theme.input} block w-full min-w-0 max-w-full box-border appearance-none px-2 sm:px-3`}
                           value={matchTimeStart}
                           onChange={e => setMatchTimeStart(e.target.value)}
                         />
                         <span className="text-slate-400 font-bold text-xs">~</span>
                         <input
                           type="time"
-                          className={`${theme.input} w-full min-w-0 px-2 sm:px-3`}
+                          className={`${theme.input} block w-full min-w-0 max-w-full box-border appearance-none px-2 sm:px-3`}
                           value={matchTimeEnd}
                           onChange={e => setMatchTimeEnd(e.target.value)}
                         />
@@ -6545,20 +6560,20 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className={`grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t ${theme.divider}`}>
-                    <div>
+                    <div className="min-w-0 overflow-hidden">
                       <label className="block text-xs font-bold text-rose-500 mb-1.5">투표 마감 날짜</label>
                       <input
                         type="date"
-                        className={`${theme.input} w-full`}
+                        className={`${theme.input} block w-full min-w-0 max-w-full box-border appearance-none`}
                         value={deadlineDate}
                         onChange={e => setDeadlineDate(e.target.value)}
                       />
                     </div>
-                    <div>
+                    <div className="min-w-0 overflow-hidden">
                       <label className="block text-xs font-bold text-rose-500 mb-1.5">투표 마감 시간</label>
                       <input
                         type="time"
-                        className={`${theme.input} w-full`}
+                        className={`${theme.input} block w-full min-w-0 max-w-full box-border appearance-none`}
                         value={deadlineTime}
                         onChange={e => setDeadlineTime(e.target.value)}
                       />
