@@ -37,7 +37,7 @@ const APP_UPDATE_NOTES = [
     badge: 'NEW',
     title: '실시간 카운트다운 · 계좌 복사 · 구장 길찾기',
     desc: '홈 화면에서 투표 마감/경기 시작 카운트다운을 확인하고, 참가비 계좌 복사와 카카오맵·네이버지도 길찾기를 원클릭으로 이용할 수 있어요.'
-  },
+  },맨
   {
     badge: 'NEW',
     title: '지난 경기 아카이브 & 홈 긴급 공지 배너',
@@ -46,9 +46,75 @@ const APP_UPDATE_NOTES = [
   {
     badge: 'UPGRADE',
     title: '리퀴드 글라스 UI · 다크모드 · 30종 업적 & 1:1 비교',
-    desc: 'FC 홀로그램 선수 카드 PNG 저장, 30종 티어 업적, 1:1 선수 비교 레이더, 커스텀 공유 안내 멘트 편집 기능이 모두 적용되었어요.'
+    desc: 'FC 홀로그램 선수 카드 PNG 저장, 30종 티어 업적, 1:1 선수 비교 레이더 기능이 모두 적용되었어요.'
   }
 ];
+
+// 경기 장소 파싱/조합 (1줄: 지도 검색용 구장명, 2줄~: 상세 주소/구장 안내)
+const parseMatchLocation = (raw) => {
+  const text = String(raw || '').trim();
+  if (!text || text === '미정') return { mapQuery: '', detail: '' };
+  const lines = text.split('\n');
+  return {
+    mapQuery: (lines[0] || '').trim(),
+    detail: lines.slice(1).join('\n').trim()
+  };
+};
+
+const formatMatchLocation = (mapQuery, detail) => {
+  const q = String(mapQuery || '').trim();
+  const d = String(detail || '').trim();
+  if (!q && !d) return '미정';
+  if (!d) return q;
+  if (!q) return d;
+  return `${q}\n${d}`;
+};
+
+
+// 팀별 조끼(유니폼) 색상 팔레트
+const BIB_COLORS = [
+  { id: 'blue', label: '파랑', hex: '#2563EB', dot: '#3B82F6', chip: 'bg-blue-500/15 text-blue-500 border-blue-500/30' },
+  { id: 'red', label: '빨강', hex: '#E11D48', dot: '#F43F5E', chip: 'bg-rose-500/15 text-rose-500 border-rose-500/30' },
+  { id: 'neon', label: '형광', hex: '#65A30D', dot: '#84CC16', chip: 'bg-lime-500/15 text-lime-600 border-lime-500/30' },
+  { id: 'yellow', label: '노랑', hex: '#CA8A04', dot: '#EAB308', chip: 'bg-amber-500/15 text-amber-500 border-amber-500/30' },
+  { id: 'orange', label: '주황', hex: '#EA580C', dot: '#F97316', chip: 'bg-orange-500/15 text-orange-500 border-orange-500/30' },
+  { id: 'black', label: '검정', hex: '#1E293B', dot: '#334155', chip: 'bg-slate-500/20 text-slate-400 border-slate-500/30' },
+  { id: 'white', label: '흰색', hex: '#64748B', dot: '#E2E8F0', chip: 'bg-slate-200/70 text-slate-600 border-slate-300' },
+];
+
+const getDefaultBibId = (teamNo) => BIB_COLORS[(Math.max(1, Number(teamNo)) - 1) % BIB_COLORS.length].id;
+const getBibObj = (bibId, teamNo = 1) =>
+  BIB_COLORS.find(b => b.id === bibId) || BIB_COLORS[(Math.max(1, Number(teamNo)) - 1) % BIB_COLORS.length];
+
+// 풀리그 대진표 생성 (3팀/4팀 풋살 최적 순서 + N팀 서클 방식)
+const generateRoundRobinSchedule = (teams) => {
+  const list = [...teams];
+  if (list.length < 2) return [];
+  if (list.length === 2) return [[list[0], list[1]]];
+  if (list.length === 3) return [[list[0], list[1]], [list[1], list[2]], [list[2], list[0]]];
+  if (list.length === 4) {
+    return [
+      [list[0], list[1]],
+      [list[2], list[3]],
+      [list[0], list[2]],
+      [list[1], list[3]],
+      [list[0], list[3]],
+      [list[1], list[2]],
+    ];
+  }
+  const arr = list.length % 2 === 0 ? [...list] : [...list, null];
+  const n = arr.length;
+  const pairs = [];
+  for (let round = 0; round < n - 1; round++) {
+    for (let i = 0; i < n / 2; i++) {
+      const a = arr[i];
+      const b = arr[n - 1 - i];
+      if (a !== null && b !== null) pairs.push([a, b]);
+    }
+    arr.splice(1, 0, arr.pop());
+  }
+  return pairs;
+};
 
 // Apple Liquid Glass × Samsung One UI 라이트/다크 테마 토큰
 const getTheme = (dark) => ({
@@ -648,7 +714,7 @@ const downloadLineupCardImage = ({ date, location, teamsData }) => {
     const r = Math.floor(idx / cols);
     const x = 32 + c * (cardW + 20);
     const y = 132 + r * (cardH + 20);
-    const accent = accentColors[idx % accentColors.length];
+    const accent = team.bibHex || accentColors[idx % accentColors.length];
 
     drawRoundedRect(ctx, x, y, cardW, cardH, 24);
     ctx.fillStyle = 'rgba(255,255,255,0.07)';
@@ -699,6 +765,221 @@ const downloadLineupCardImage = ({ date, location, teamsData }) => {
 
   triggerCanvasDownload(canvas, `총총FC_${date}_팀라인업.png`);
 };
+
+// 인스타 스토리용 경기 리캡 카드 PNG 저장 (9:16 1080x1920)
+const downloadInstaRecapImage = ({
+  date,
+  location,
+  attendeeCount,
+  rounds = [],
+  standings = [],
+  scorer,
+  assister,
+  instaHandle = '@chongchong_fc',
+  highlightNote = '',
+  teamBibColors = {}
+}) => {
+  const W = 540;
+  const H = 960;
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  // 배경 그라데이션 (딥 네이비 × 인디고 리퀴드 글라스)
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#070B14');
+  bg.addColorStop(0.45, '#0F172A');
+  bg.addColorStop(1, '#1E1B4B');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // 은은한 앰비언트 글로우
+  const g1 = ctx.createRadialGradient(90, 120, 10, 90, 120, 260);
+  g1.addColorStop(0, 'rgba(59, 130, 246, 0.35)');
+  g1.addColorStop(1, 'rgba(59, 130, 246, 0)');
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, W, H);
+
+  const g2 = ctx.createRadialGradient(460, 760, 10, 460, 760, 260);
+  g2.addColorStop(0, 'rgba(139, 92, 246, 0.32)');
+  g2.addColorStop(1, 'rgba(139, 92, 246, 0)');
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, W, H);
+
+  // 미세한 풋살장 하프라인 장식
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 110, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 상단 헤더
+  ctx.fillStyle = '#60A5FA';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('CHONGCHONG FC · MATCHDAY RECAP', W / 2, 66);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 38px sans-serif';
+  ctx.fillText(date || 'MATCH RECAP', W / 2, 114);
+
+  const locLine = (location || '구장 미정').split('\n')[0];
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '600 14px sans-serif';
+  ctx.fillText(`🏟️ ${locLine}  ·  👥 ${attendeeCount}명 참여`, W / 2, 148);
+
+  let curY = 184;
+
+  // 오늘의 MVP 카드
+  drawRoundedRect(ctx, 36, curY, W - 72, 168, 28);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('🏆 TODAY\'S MVP', W / 2, curY + 34);
+
+  // 좌: 득점왕 / 우: 도움왕
+  const leftX = 36 + (W - 72) * 0.26;
+  const rightX = 36 + (W - 72) * 0.74;
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('🔥 득점왕', leftX, curY + 68);
+  ctx.fillStyle = '#60A5FA';
+  ctx.font = '900 26px sans-serif';
+  ctx.fillText(scorer ? scorer.name : '-', leftX, curY + 106);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(scorer ? `${scorer.goals} GOALS ⚽` : '기록 없음', leftX, curY + 136);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.beginPath();
+  ctx.moveTo(W / 2, curY + 56);
+  ctx.lineTo(W / 2, curY + 144);
+  ctx.stroke();
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('👟 도움왕', rightX, curY + 68);
+  ctx.fillStyle = '#34D399';
+  ctx.font = '900 26px sans-serif';
+  ctx.fillText(assister ? assister.name : '-', rightX, curY + 106);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(assister ? `${assister.assists} ASSISTS 🤝` : '기록 없음', rightX, curY + 136);
+
+  curY += 192;
+
+  // 라운드 승점 순위표 (있을 경우)
+  if (standings.length > 0) {
+    const boxH = 66 + Math.min(4, standings.length) * 40;
+    drawRoundedRect(ctx, 36, curY, W - 72, boxH, 26);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#A5B4FC';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('📊 TEAM STANDINGS', 58, curY + 34);
+
+    standings.slice(0, 4).forEach((row, idx) => {
+      const ry = curY + 68 + idx * 40;
+      const bib = getBibObj(teamBibColors[row.teamNo], row.teamNo);
+      ctx.fillStyle = idx === 0 ? '#FBBF24' : '#94A3B8';
+      ctx.font = '900 15px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${idx + 1}`, 58, ry);
+
+      ctx.fillStyle = bib.dot;
+      ctx.beginPath();
+      ctx.arc(88, ry - 5, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`TEAM ${row.teamNo} (${bib.label})`, 104, ry);
+
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '600 13px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${row.wins}승 ${row.draws}무 ${row.losses}패 · 득실 ${row.gd >= 0 ? '+' : ''}${row.gd}`, W - 115, ry);
+
+      ctx.fillStyle = '#60A5FA';
+      ctx.font = '900 16px sans-serif';
+      ctx.fillText(`${row.points}pt`, W - 58, ry);
+    });
+
+    curY += boxH + 20;
+  }
+
+  // 라운드 결과 목록 (최대 6라운드)
+  if (rounds.length > 0) {
+    const showRounds = rounds.slice(0, 6);
+    const boxH = 58 + showRounds.length * 32;
+    drawRoundedRect(ctx, 36, curY, W - 72, boxH, 26);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#93C5FD';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`🏁 ROUND RESULTS (${rounds.length}R)`, 58, curY + 32);
+
+    showRounds.forEach((r, idx) => {
+      const ry = curY + 62 + idx * 32;
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${r.round}R`, 58, ry);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`TEAM ${r.teamA}   ${r.scoreA} : ${r.scoreB}   TEAM ${r.teamB}`, W / 2 + 12, ry);
+    });
+
+    curY += boxH + 20;
+  }
+
+  // 한 줄 코멘트 (있을 경우)
+  if (highlightNote && highlightNote.trim()) {
+    drawRoundedRect(ctx, 36, curY, W - 72, 68, 22);
+    ctx.fillStyle = 'rgba(59,130,246,0.14)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(96,165,250,0.3)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#E0F2FE';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`"${highlightNote.trim().slice(0, 34)}"`, W / 2, curY + 40);
+  }
+
+  // 하단 인스타 핸들 푸터
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(instaHandle || '@chongchong_fc', W / 2, H - 56);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('TOTAL FUTSAL CLUB · CHONGCHONG FC', W / 2, H - 34);
+
+  triggerCanvasDownload(canvas, `총총FC_${date}_인스타리캡.png`);
+};
+
 
 const calculateExpireDate = (type, dateStr) => {
   if (type === '연납형') {
@@ -1602,6 +1883,8 @@ export default function FutsalCloudApp() {
   const [matchTimeStart, setMatchTimeStart] = useState('20:00');
   const [matchTimeEnd, setMatchTimeEnd] = useState('22:00');
   const [matchLocation, setMatchLocation] = useState('');
+  const [matchLocationQuery, setMatchLocationQuery] = useState('');
+  const [matchLocationDetail, setMatchLocationDetail] = useState('');
   const [voteGender, setVoteGender] = useState('all'); // all | 남성 | 여성
   const [deadlineDate, setDeadlineDate] = useState(getTodayDateString());
   const [deadlineTime, setDeadlineTime] = useState('18:00');
@@ -1690,6 +1973,15 @@ export default function FutsalCloudApp() {
   const [urgentNotice, setUrgentNotice] = useState({ text: '', type: 'info', updatedAt: '' });
   const [showNoticeEditor, setShowNoticeEditor] = useState(false);
   const [noticeDraft, setNoticeDraft] = useState({ text: '', type: 'info' });
+  const [liveSchedule, setLiveSchedule] = useState([]);
+  const [teamBibColors, setTeamBibColors] = useState({});
+  const [myPlayerId, setMyPlayerId] = useState('');
+  const [editingMyProfile, setEditingMyProfile] = useState(false);
+  const [venuePresets, setVenuePresets] = useState([]);
+  const [showRecapModal, setShowRecapModal] = useState(false);
+  const [recapInstaHandle, setRecapInstaHandle] = useState('@chongchong_fc');
+  const [recapHighlightNote, setRecapHighlightNote] = useState('');
+  const [copiedRecapText, setCopiedRecapText] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(900); // 15분
   const [isTimerRunning, setIsTimerRunning] = useState(false);
 
@@ -1836,6 +2128,12 @@ export default function FutsalCloudApp() {
           const parsed = JSON.parse(savedNotice);
           if (parsed && typeof parsed.text === 'string') setUrgentNotice(parsed);
         }
+        const savedMyId = localStorage.getItem('chong2_my_player_id');
+        if (savedMyId) setMyPlayerId(savedMyId);
+        const savedPresets = localStorage.getItem('chong2_venue_presets');
+        if (savedPresets) setVenuePresets(JSON.parse(savedPresets));
+        const savedInsta = localStorage.getItem('chong2_insta_handle');
+        if (savedInsta) setRecapInstaHandle(savedInsta);
       } catch (e) {}
     }
     const tickId = setInterval(() => setNowTick(Date.now()), 30000);
@@ -1863,8 +2161,14 @@ export default function FutsalCloudApp() {
     try {
       const savedRounds = localStorage.getItem(`chong2_rounds_${selectedDate}`);
       setLiveRounds(savedRounds ? JSON.parse(savedRounds) : []);
+      const savedBibs = localStorage.getItem(`chong2_bibs_${selectedDate}`);
+      setTeamBibColors(savedBibs ? JSON.parse(savedBibs) : {});
+      const savedSched = localStorage.getItem(`chong2_schedule_${selectedDate}`);
+      setLiveSchedule(savedSched ? JSON.parse(savedSched) : []);
     } catch (e) {
       setLiveRounds([]);
+      setTeamBibColors({});
+      setLiveSchedule([]);
     }
     setLocalRosterStats({});
   }, [selectedDate]);
@@ -1995,6 +2299,9 @@ export default function FutsalCloudApp() {
       setMatchTimeStart(initialSchedule.start_time || '20:00');
       setMatchTimeEnd(initialSchedule.end_time || '22:00');
       setMatchLocation(initialSchedule.location || '');
+      const parsedInit = parseMatchLocation(initialSchedule.location);
+      setMatchLocationQuery(parsedInit.mapQuery);
+      setMatchLocationDetail(parsedInit.detail);
       setVoteGender(initialSchedule.vote_gender || 'all');
       setDeadlineDate(initialSchedule.deadline_date || initialSchedule.date);
       setDeadlineTime(initialSchedule.deadline_time || '18:00');
@@ -2013,6 +2320,9 @@ export default function FutsalCloudApp() {
     setMatchTimeStart(schedule.start_time || '20:00');
     setMatchTimeEnd(schedule.end_time || '22:00');
     setMatchLocation(schedule.location || '');
+    const parsedSched = parseMatchLocation(schedule.location);
+    setMatchLocationQuery(parsedSched.mapQuery);
+    setMatchLocationDetail(parsedSched.detail);
     setVoteGender(schedule.vote_gender || 'all');
     setDeadlineDate(schedule.deadline_date || schedule.date);
     setDeadlineTime(schedule.deadline_time || '18:00');
@@ -2026,6 +2336,8 @@ export default function FutsalCloudApp() {
     const schedule = schedules.find(s => s.date === newDate);
     if (!schedule) {
       setMatchLocation('');
+      setMatchLocationQuery('');
+      setMatchLocationDetail('');
       setVoteGender('all');
       setDeadlineDate(newDate);
       setDeadlineTime('18:00');
@@ -2048,7 +2360,7 @@ export default function FutsalCloudApp() {
   const handleSaveSchedule = async () => {
     if (!isAdmin) return;
 
-    const normalizedLocation = matchLocation.trim() || '미정';
+    const normalizedLocation = formatMatchLocation(matchLocationQuery, matchLocationDetail);
 
     const { error } = await supabase.from('match_schedules').upsert({
       date: selectedDate,
@@ -2803,7 +3115,8 @@ export default function FutsalCloudApp() {
       const avg = members.length
         ? (members.reduce((acc, cur) => acc + cur.level, 0) / members.length).toFixed(2)
         : '0.00';
-      return { teamNo, members, avg };
+      const bib = getBibObj(teamBibColors[teamNo], teamNo);
+      return { teamNo, members, avg, bibHex: bib.hex, bibLabel: bib.label };
     });
 
     if (teamsData.every(t => t.members.length === 0)) {
@@ -2944,8 +3257,144 @@ export default function FutsalCloudApp() {
     setScoreTeam1(0);
     setScoreTeam2(0);
     setLiveGoalEvents([]);
+    if (liveSchedule.length > 0 && updated.length < liveSchedule.length) {
+      const nextPair = liveSchedule[updated.length];
+      if (nextPair && nextPair.length === 2) {
+        setLiveTeamA(nextPair[0]);
+        setLiveTeamB(nextPair[1]);
+      }
+    }
     setLiveToast(`🏁 ${nextRoundNo}R (TEAM ${liveTeamA} ${roundEntry.scoreA}:${roundEntry.scoreB} TEAM ${liveTeamB}) 저장 완료!`);
     setTimeout(() => setLiveToast(''), 2500);
+  };
+
+  // 풀리그 대진표 자동 생성
+  const handleGenerateRoundRobin = () => {
+    const pairs = generateRoundRobinSchedule(availableTeamsToday);
+    setLiveSchedule(pairs);
+    if (pairs.length > 0) {
+      setLiveTeamA(pairs[0][0]);
+      setLiveTeamB(pairs[0][1]);
+    }
+    try {
+      localStorage.setItem(`chong2_schedule_${selectedDate}`, JSON.stringify(pairs));
+    } catch (e) {}
+    setLiveToast(`📋 ${availableTeamsToday.length}팀 풀리그 대진표 (${pairs.length}경기) 생성 완료!`);
+    setTimeout(() => setLiveToast(''), 2500);
+  };
+
+  // 팀 조끼 색상 순환 변경
+  const handleCycleTeamBib = (teamNo) => {
+    const curId = teamBibColors[teamNo] || getDefaultBibId(teamNo);
+    const curIdx = BIB_COLORS.findIndex(b => b.id === curId);
+    const nextId = BIB_COLORS[(curIdx + 1) % BIB_COLORS.length].id;
+    const updated = { ...teamBibColors, [teamNo]: nextId };
+    setTeamBibColors(updated);
+    try {
+      localStorage.setItem(`chong2_bibs_${selectedDate}`, JSON.stringify(updated));
+    } catch (e) {}
+  };
+
+  // 내 프로필 고정 저장
+  const handleSelectMyPlayer = (pid) => {
+    setMyPlayerId(pid);
+    setEditingMyProfile(false);
+    try {
+      if (pid) localStorage.setItem('chong2_my_player_id', pid);
+      else localStorage.removeItem('chong2_my_player_id');
+    } catch (e) {}
+  };
+
+  // 구장 프리셋 저장/삭제
+  const handleSaveVenuePreset = () => {
+    const q = matchLocationQuery.trim();
+    if (!q) return alert('먼저 지도 검색용 구장명/주소를 입력해주세요.');
+    const d = matchLocationDetail.trim();
+    const exists = venuePresets.some(v => v.mapQuery === q && v.detail === d);
+    if (exists) return alert('이미 저장된 구장 프리셋입니다.');
+    const updated = [{ id: Date.now(), mapQuery: q, detail: d }, ...venuePresets].slice(0, 8);
+    setVenuePresets(updated);
+    try {
+      localStorage.setItem('chong2_venue_presets', JSON.stringify(updated));
+    } catch (e) {}
+  };
+
+  const handleDeleteVenuePreset = (id) => {
+    const updated = venuePresets.filter(v => v.id !== id);
+    setVenuePresets(updated);
+    try {
+      localStorage.setItem('chong2_venue_presets', JSON.stringify(updated));
+    } catch (e) {}
+  };
+
+  // 경기 종료 리캡 데이터 계산
+  const getTodayRecapSummary = () => {
+    const dayRecords = records.filter(r => r.date === selectedDate);
+    let topScorer = null;
+    let topAssister = null;
+    dayRecords.forEach(r => {
+      const p = players.find(pl => pl.id === r.player_id);
+      if (!p) return;
+      const g = Number(r.goals || 0);
+      const a = Number(r.assists || 0);
+      if (g > 0 && (!topScorer || g > topScorer.goals)) topScorer = { name: p.name, goals: g };
+      if (a > 0 && (!topAssister || a > topAssister.assists)) topAssister = { name: p.name, assists: a };
+    });
+    const sched = schedules.find(s => s.date === selectedDate);
+    return {
+      date: selectedDate,
+      location: sched?.location || matchLocation || '구장 미정',
+      attendeeCount: dayRecords.length,
+      scorer: topScorer,
+      assister: topAssister
+    };
+  };
+
+  const getRecapKakaoText = () => {
+    const info = getTodayRecapSummary();
+    const locLine = (info.location || '구장 미정').split('\n')[0];
+    const lines = [
+      `[🏁 총총 FC ${info.date} 경기 리캡]`,
+      `🏟️ 구장: ${locLine} · 👥 총 ${info.attendeeCount}명 참석`,
+      '',
+      '🏆 오늘의 MVP',
+      `🔥 득점왕: ${info.scorer ? `${info.scorer.name} (${info.scorer.goals}골)` : '기록 없음'}`,
+      `👟 도움왕: ${info.assister ? `${info.assister.name} (${info.assister.assists}도움)` : '기록 없음'}`,
+    ];
+    if (liveStandings.length > 0) {
+      lines.push('', '📊 팀 순위표');
+      liveStandings.forEach((row, idx) => {
+        const bib = getBibObj(teamBibColors[row.teamNo], row.teamNo);
+        lines.push(`${idx + 1}위 TEAM ${row.teamNo}(${bib.label}) · ${row.wins}승 ${row.draws}무 ${row.losses}패 (${row.points}점)`);
+      });
+    }
+    if (liveRounds.length > 0) {
+      lines.push('', '⚽ 라운드별 스코어');
+      liveRounds.forEach(r => {
+        lines.push(`${r.round}R: TEAM ${r.teamA} ${r.scoreA} : ${r.scoreB} TEAM ${r.teamB}`);
+      });
+    }
+    if (recapHighlightNote.trim()) {
+      lines.push('', `💬 ${recapHighlightNote.trim()}`);
+    }
+    lines.push('', '오늘도 수고 많으셨습니다 총총 FC! 🔥');
+    return lines.join('\n');
+  };
+
+  const handleCopyRecapText = async () => {
+    const txt = getRecapKakaoText();
+    try {
+      await navigator.clipboard.writeText(txt);
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedRecapText(true);
+    setTimeout(() => setCopiedRecapText(false), 2000);
   };
 
   const handleDeleteLiveRound = (roundId) => {
@@ -3278,6 +3727,33 @@ export default function FutsalCloudApp() {
     if (assigned.length >= 2) return assigned;
     return Array.from({ length: maxTeamsToday }, (_, i) => i + 1);
   }, [records, selectedDate, maxTeamsToday]);
+
+  // 전광판 라운드 기반 실시간 승점표 집계
+  const liveStandings = useMemo(() => {
+    if (liveRounds.length === 0) return [];
+    const table = {};
+    const ensure = (tNo) => {
+      if (!table[tNo]) {
+        table[tNo] = { teamNo: tNo, played: 0, wins: 0, draws: 0, losses: 0, gf: 0, ga: 0, gd: 0, points: 0 };
+      }
+      return table[tNo];
+    };
+    liveRounds.forEach(r => {
+      const a = ensure(Number(r.teamA));
+      const b = ensure(Number(r.teamB));
+      const sa = Number(r.scoreA || 0);
+      const sb = Number(r.scoreB || 0);
+      a.played += 1; b.played += 1;
+      a.gf += sa; a.ga += sb;
+      b.gf += sb; b.ga += sa;
+      if (sa > sb) { a.wins += 1; a.points += 3; b.losses += 1; }
+      else if (sb > sa) { b.wins += 1; b.points += 3; a.losses += 1; }
+      else { a.draws += 1; b.draws += 1; a.points += 1; b.points += 1; }
+    });
+    return Object.values(table)
+      .map(row => ({ ...row, gd: row.gf - row.ga }))
+      .sort((a, b) => b.points - a.points || b.gd - a.gd || b.gf - a.gf);
+  }, [liveRounds]);
 
   // 지난 경기 아카이브용 최근 날짜 목록
   const pastMatchDates = useMemo(() => {
@@ -3718,6 +4194,106 @@ export default function FutsalCloudApp() {
               </div>
             )}
 
+            {/* 내 프로필 고정 마이 위젯 */}
+            {(() => {
+              const myPlayer = players.find(p => String(p.id) === String(myPlayerId));
+              if (!myPlayer || editingMyProfile) {
+                return (
+                  <div className={`${theme.card} px-4 py-3.5 flex flex-wrap items-center justify-between gap-2.5`}>
+                    <div className="flex items-center gap-2">
+                      <span className="w-8 h-8 rounded-full bg-indigo-500/15 text-indigo-500 flex items-center justify-center shrink-0">
+                        <UserCheck size={15} />
+                      </span>
+                      <div>
+                        <p className={`text-xs font-extrabold ${theme.textTitle}`}>내 프로필 고정하기</p>
+                        <p className={`text-[11px] ${theme.textSub}`}>홈에서 내 기록을 바로 보고, 투표 창 맨 위에 고정돼요</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={myPlayerId}
+                        onChange={e => handleSelectMyPlayer(e.target.value)}
+                        className={`${theme.input} py-1.5 text-xs font-bold`}
+                      >
+                        <option value="">선수 선택...</option>
+                        {players
+                          .filter(p => p.group !== '게스트')
+                          .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+                          .map(p => (
+                            <option key={p.id} value={p.id}>{p.name} ({p.gender})</option>
+                          ))}
+                      </select>
+                      {editingMyProfile && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingMyProfile(false)}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-bold ${darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}
+                        >
+                          닫기
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const myRecs = records.filter(r => r.player_id === myPlayer.id);
+              const myAtt = myRecs.length;
+              const myGoals = myRecs.reduce((s, r) => s + Number(r.goals || 0), 0);
+              const myAssists = myRecs.reduce((s, r) => s + Number(r.assists || 0), 0);
+              const myStreak = typeof getConsecutiveStreak === 'function' ? getConsecutiveStreak(myPlayer.id, records, schedules) : 0;
+              const myDynLv = calculateDynamicLevel(myPlayer, records, schedules, players);
+              const nextGoalMilestone = [1, 5, 10, 20, 30, 50].find(m => m > myGoals);
+              const nextAttMilestone = [5, 10, 20, 30, 50].find(m => m > myAtt);
+              const nextHint = nextGoalMilestone && (nextGoalMilestone - myGoals) <= 3
+                ? `다음 득점 업적(${nextGoalMilestone}골)까지 ${nextGoalMilestone - myGoals}골!`
+                : nextAttMilestone
+                  ? `다음 출석 업적(${nextAttMilestone}회)까지 ${nextAttMilestone - myAtt}경기!`
+                  : '레전드 기록 달성 중 🏆';
+
+              return (
+                <div className={`${theme.card} p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5`}>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white font-black text-base flex items-center justify-center shrink-0 shadow-sm">
+                      {myPlayer.name.slice(0, 1)}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-sm sm:text-base font-extrabold ${theme.textTitle}`}>{myPlayer.name}</span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 tabular-nums">
+                          Lv.{myDynLv}
+                        </span>
+                        {myStreak >= 2 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500">
+                            🔥 {myStreak}연속 출석
+                          </span>
+                        )}
+                      </div>
+                      <p className={`text-xs ${theme.textSub} mt-0.5`}>
+                        출석 <strong className={theme.textTitle}>{myAtt}</strong>회 · ⚽ <strong className={theme.textTitle}>{myGoals}</strong>골 · 👟 <strong className={theme.textTitle}>{myAssists}</strong>도움 · <span className="text-indigo-500 font-semibold">{nextHint}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailPlayer(myPlayer)}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all active:scale-95"
+                    >
+                      내 카드 보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingMyProfile(true)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold ${darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}`}
+                    >
+                      변경
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* 다가오는 경기 히어로 글래스 카드 */}
             <section className={`${theme.card} p-6 sm:p-7 relative overflow-hidden`}>
               <div
@@ -3767,29 +4343,49 @@ export default function FutsalCloudApp() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className={`text-[11px] font-semibold ${theme.textSub}`}>구장 위치</p>
-                        <p className={`text-sm font-bold ${theme.textTitle} mt-0.5 whitespace-pre-line`}>
-                          {upcomingMatch.location || '미정'}
-                        </p>
-                        {upcomingMatch.location && upcomingMatch.location.trim() !== '미정' && (
-                          <div className="flex flex-wrap gap-1.5 mt-2">
-                            <a
-                              href={`https://map.kakao.com/link/search/${encodeURIComponent(upcomingMatch.location.trim())}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#FEE500]/90 hover:bg-[#FEE500] text-[#191919] transition-colors"
-                            >
-                              카카오맵 <ExternalLink size={10} />
-                            </a>
-                            <a
-                              href={`https://map.naver.com/p/search/${encodeURIComponent(upcomingMatch.location.trim())}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors"
-                            >
-                              네이버지도 <ExternalLink size={10} />
-                            </a>
-                          </div>
-                        )}
+                        {(() => {
+                          const { mapQuery, detail } = parseMatchLocation(upcomingMatch.location);
+                          return (
+                            <>
+                              <p className={`text-sm font-bold ${theme.textTitle} mt-0.5`}>
+                                {mapQuery || '미정'}
+                              </p>
+                              {detail && (
+                                <p className={`text-xs ${theme.textSub} mt-0.5 whitespace-pre-line`}>
+                                  {detail}
+                                </p>
+                              )}
+                              {mapQuery && (
+                                <div className="flex flex-wrap gap-1.5 mt-2">
+                                  <a
+                                    href={`https://map.kakao.com/link/search/${encodeURIComponent(mapQuery)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#FEE500]/90 hover:bg-[#FEE500] text-[#191919] transition-colors"
+                                  >
+                                    카카오맵 <ExternalLink size={10} />
+                                  </a>
+                                  <a
+                                    href={`https://map.naver.com/p/search/${encodeURIComponent(mapQuery)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors"
+                                  >
+                                    네이버지도 <ExternalLink size={10} />
+                                  </a>
+                                  <a
+                                    href={`https://search.naver.com/search.naver?query=${encodeURIComponent(mapQuery + ' 날씨')}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 transition-colors"
+                                  >
+                                    🌤️ 날씨 <ExternalLink size={10} />
+                                  </a>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -4106,7 +4702,16 @@ export default function FutsalCloudApp() {
                         </button>
                       ))}
                     </div>
-                    <div className="text-xs sm:text-sm font-extrabold text-sky-400 mb-1">TEAM {liveTeamA}</div>
+                    {(() => {
+                      const bibA = getBibObj(teamBibColors[liveTeamA], liveTeamA);
+                      return (
+                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-sky-300 mb-1">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bibA.dot }} />
+                          <span>TEAM {liveTeamA}</span>
+                          <span className="text-[10px] font-bold opacity-80">({bibA.label})</span>
+                        </div>
+                      );
+                    })()}
                     <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam1}</div>
                     <div className="flex items-center justify-center gap-2 w-full">
                       <button
@@ -4146,7 +4751,16 @@ export default function FutsalCloudApp() {
                         </button>
                       ))}
                     </div>
-                    <div className="text-xs sm:text-sm font-extrabold text-rose-400 mb-1">TEAM {liveTeamB}</div>
+                    {(() => {
+                      const bibB = getBibObj(teamBibColors[liveTeamB], liveTeamB);
+                      return (
+                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-rose-300 mb-1">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bibB.dot }} />
+                          <span>TEAM {liveTeamB}</span>
+                          <span className="text-[10px] font-bold opacity-80">({bibB.label})</span>
+                        </div>
+                      );
+                    })()}
                     <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam2}</div>
                     <div className="flex items-center justify-center gap-2 w-full">
                       <button
@@ -4165,12 +4779,50 @@ export default function FutsalCloudApp() {
                   </div>
                 </div>
 
-                {/* 라운드 저장 & 초기화 컨트롤 */}
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                {/* 풀리그 대진표 스트립 */}
+                {liveSchedule.length > 0 && (
+                  <div className="w-full max-w-3xl mt-5 pt-4 border-t border-white/10">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {liveSchedule.map((pair, idx) => {
+                        const isDone = idx < liveRounds.length;
+                        const isCurrent = idx === liveRounds.length;
+                        return (
+                          <button
+                            key={`sched-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setLiveTeamA(pair[0]);
+                              setLiveTeamB(pair[1]);
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all ${
+                              isCurrent
+                                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+                                : isDone
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                                  : 'bg-white/10 text-slate-300 border-white/15 hover:bg-white/20'
+                            }`}
+                          >
+                            {idx + 1}R · 팀{pair[0]} vs 팀{pair[1]} {isDone ? '✓' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 라운드 저장 & 풀리그 대진표 & 초기화 컨트롤 */}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateRoundRobin}
+                    className="px-3.5 py-2 rounded-full bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/35 text-sky-100 text-xs font-bold transition-all active:scale-95"
+                  >
+                    📋 풀리그 대진표 생성
+                  </button>
                   <button
                     type="button"
                     onClick={handleSaveLiveRound}
-                    className="px-4 py-2 rounded-full bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition-all active:scale-95"
+                    className="px-4 py-2 rounded-full bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition-all active:scale-95"
                   >
                     🏁 {liveRounds.length + 1}R 결과 저장 & 다음 라운드
                   </button>
@@ -4258,6 +4910,54 @@ export default function FutsalCloudApp() {
                   </Card>
                 ))}
               </div>
+
+              {/* 실시간 팀 승점표 */}
+              {liveStandings.length > 0 && (
+                <Card title="📊 실시간 팀 승점표" subtitle="저장된 라운드 기준 자동 집계 (승3 · 무1 · 패0)" darkMode={darkMode}>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs sm:text-sm text-center">
+                      <thead>
+                        <tr className={`border-b ${theme.divider} ${theme.textSub} text-[11px]`}>
+                          <th className="py-2 text-left pl-2">순위 / 팀</th>
+                          <th className="py-2">경기</th>
+                          <th className="py-2">승</th>
+                          <th className="py-2">무</th>
+                          <th className="py-2">패</th>
+                          <th className="py-2">득실</th>
+                          <th className="py-2 font-black text-blue-500">승점</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {liveStandings.map((row, idx) => {
+                          const bib = getBibObj(teamBibColors[row.teamNo], row.teamNo);
+                          return (
+                            <tr key={row.teamNo} className={`border-b last:border-b-0 ${theme.divider}`}>
+                              <td className="py-2.5 text-left pl-2">
+                                <div className="flex items-center gap-2 font-bold">
+                                  <span className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center ${idx === 0 ? 'bg-amber-400 text-amber-950' : darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                                    {idx + 1}
+                                  </span>
+                                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bib.dot }} />
+                                  <span className={theme.textTitle}>TEAM {row.teamNo}</span>
+                                  <span className={`text-[10px] ${theme.textSub}`}>({bib.label})</span>
+                                </div>
+                              </td>
+                              <td className={`py-2.5 tabular-nums ${theme.textSub}`}>{row.played}</td>
+                              <td className="py-2.5 tabular-nums font-bold text-blue-500">{row.wins}</td>
+                              <td className={`py-2.5 tabular-nums ${theme.textSub}`}>{row.draws}</td>
+                              <td className="py-2.5 tabular-nums text-rose-500">{row.losses}</td>
+                              <td className={`py-2.5 tabular-nums font-semibold ${row.gd > 0 ? 'text-emerald-500' : row.gd < 0 ? 'text-rose-500' : theme.textSub}`}>
+                                {row.gd > 0 ? `+${row.gd}` : row.gd}
+                              </td>
+                              <td className="py-2.5 tabular-nums font-black text-blue-500">{row.points}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
 
               {/* 라운드별 스코어 히스토리 */}
               {liveRounds.length > 0 && (
@@ -4789,15 +5489,79 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t ${theme.divider}`}>
-                    <div className="md:col-span-2">
-                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 장소</label>
-                      <textarea
-                        rows={2}
-                        placeholder="풋살장 이름/주소를 입력하세요. 비워두면 '미정'으로 저장됩니다."
-                        className={`${theme.input} w-full resize-none`}
-                        value={matchLocation}
-                        onChange={e => setMatchLocation(e.target.value)}
-                      />
+                    <div className="md:col-span-2 space-y-2.5">
+                      {/* 자주 가는 구장 원클릭 프리셋 */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`text-[11px] font-bold ${theme.textSub}`}>📍 구장 프리셋:</span>
+                        {venuePresets.map(vp => (
+                          <span
+                            key={vp.id}
+                            className={`inline-flex items-center gap-1 text-[11px] font-bold pl-2.5 pr-1.5 py-1 rounded-full border ${
+                              darkMode ? 'bg-white/10 border-white/15 text-slate-200' : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMatchLocationQuery(vp.mapQuery);
+                                setMatchLocationDetail(vp.detail);
+                                setMatchLocation(formatMatchLocation(vp.mapQuery, vp.detail));
+                              }}
+                              className="hover:text-blue-500 transition-colors"
+                            >
+                              {vp.mapQuery}{vp.detail ? ` (${vp.detail})` : ''}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVenuePreset(vp.id)}
+                              className="text-slate-400 hover:text-rose-500 p-0.5"
+                              title="프리셋 삭제"
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={handleSaveVenuePreset}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-500/15 hover:bg-blue-500/25 text-blue-500 transition-colors"
+                        >
+                          + 현재 구장 저장
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>
+                          경기 장소 · 지도 검색용 구장명 / 주소
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="예: 원주 풋살파크 (카카오맵·네이버지도 검색에 그대로 사용됩니다)"
+                          className={`${theme.input} w-full`}
+                          value={matchLocationQuery}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setMatchLocationQuery(val);
+                            setMatchLocation(formatMatchLocation(val, matchLocationDetail));
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>
+                          상세 주소 / 구장 안내 (선택 · 지도 검색어에 포함 안 됨)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="예: B구장 / 옥상 주차장 입구 옆"
+                          className={`${theme.input} w-full`}
+                          value={matchLocationDetail}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setMatchLocationDetail(val);
+                            setMatchLocation(formatMatchLocation(matchLocationQuery, val));
+                          }}
+                        />
+                      </div>
                     </div>
                     <div>
                       <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>투표 대상</label>
@@ -5005,6 +5769,12 @@ export default function FutsalCloudApp() {
                   }`}
                 >
                   <Camera size={14} /> 라인업 이미지 저장
+                </button>
+                <button
+                  onClick={() => setShowRecapModal(true)}
+                  className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all"
+                >
+                  <Sparkles size={14} /> 경기 리캡·인스타 카드
                 </button>
 
                 {isAdmin && (
@@ -5231,9 +6001,25 @@ export default function FutsalCloudApp() {
                     subtitle={`총 ${teamPlayers.length}명 (남 ${maleCount} · 여 ${femaleCount})`}
                     darkMode={darkMode}
                     action={
-                      <span className="text-xs font-bold bg-blue-500/15 text-blue-500 px-3 py-1 rounded-full tabular-nums">
-                        평균 Lv.{avg}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {(() => {
+                          const bib = getBibObj(teamBibColors[teamNo], teamNo);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleCycleTeamBib(teamNo)}
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all active:scale-95 ${bib.chip}`}
+                              title="클릭하여 조끼 색상 변경"
+                            >
+                              <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15" style={{ backgroundColor: bib.dot }} />
+                              {bib.label} 조끼
+                            </button>
+                          );
+                        })()}
+                        <span className="text-xs font-bold bg-blue-500/15 text-blue-500 px-3 py-1 rounded-full tabular-nums">
+                          평균 Lv.{avg}
+                        </span>
+                      </div>
                     }
                   >
                     {members.length === 0 ? (
@@ -6021,6 +6807,58 @@ export default function FutsalCloudApp() {
                 />
               </div>
 
+              {/* 고정된 내 프로필 최상단 1초 투표 카드 */}
+              {(() => {
+                const pinnedMe = players.find(p => String(p.id) === String(myPlayerId));
+                if (!pinnedMe) return null;
+                if (voteSearch.trim() && !pinnedMe.name.toLowerCase().includes(voteSearch.trim().toLowerCase())) return null;
+                const isChecked = tempAttendance.includes(pinnedMe.id);
+                const isPartyChecked = records.find(r => r.player_id === pinnedMe.id && r.date === selectedDate)?.party_attendance;
+                const blocked = voteGender !== 'all' && voteGender !== pinnedMe.gender;
+                const canClick = isChecked || !blocked;
+                return (
+                  <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-2xl p-3 space-y-2">
+                    <span className="text-[11px] font-extrabold text-indigo-500 flex items-center gap-1">
+                      ⭐ 고정된 내 프로필 (원터치 투표)
+                    </span>
+                    <div className="flex items-stretch h-[46px]">
+                      <div
+                        onClick={() => canClick && handleToggleAttendance(pinnedMe.id)}
+                        className={`flex-1 min-w-0 px-3.5 flex justify-between items-center rounded-2xl border transition-all ${
+                          isChecked
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm cursor-pointer'
+                            : blocked
+                              ? 'bg-slate-200/60 text-slate-400 border-slate-200 cursor-not-allowed'
+                              : darkMode ? 'bg-slate-900/80 hover:bg-slate-900 border-white/15 cursor-pointer' : 'bg-white hover:bg-slate-50 border-indigo-200 cursor-pointer'
+                        }`}
+                      >
+                        <span className="font-extrabold text-sm truncate">{pinnedMe.name}</span>
+                        <span className="text-xs font-bold shrink-0">
+                          {isChecked ? '✓ 참석 완료' : blocked ? '🔒 제한' : '눌러서 참석'}
+                        </span>
+                      </div>
+                      {hasParty && isChecked && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            handleToggleParty(pinnedMe.id);
+                          }}
+                          className={`w-12 ml-1.5 rounded-2xl border flex items-center justify-center font-bold text-sm transition-colors ${
+                            isPartyChecked
+                              ? 'bg-amber-400 border-amber-500 text-amber-950'
+                              : darkMode ? 'bg-white/10 border-white/15 text-slate-200' : 'bg-white border-slate-200 text-slate-600'
+                          }`}
+                          title="뒷풀이 참석 토글"
+                        >
+                          🍺
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="space-y-4">
                 {['남성', '여성'].map(gender => {
                   const genderBlocked = voteGender !== 'all' && voteGender !== gender;
@@ -6358,6 +7196,112 @@ export default function FutsalCloudApp() {
           </div>
         </div>
       )}
+
+      {/* --- 경기 종료 원클릭 리캡 (카톡 텍스트 + 인스타 스토리 9:16 PNG) --- */}
+      {showRecapModal && (() => {
+        const recapInfo = getTodayRecapSummary();
+        const recapText = getRecapKakaoText();
+        return (
+          <div className={`${theme.modalBackdrop} z-[105]`}>
+            <div className={`${theme.modalSheet} w-full max-w-md max-h-[90vh]`}>
+              <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+              <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center shrink-0`}>
+                <div>
+                  <h2 className={`text-base font-extrabold ${theme.textTitle} flex items-center gap-2`}>
+                    <Sparkles size={17} className="text-indigo-500" /> {selectedDate} 경기 리캡
+                  </h2>
+                  <p className={`text-[11px] ${theme.textSub}`}>카톡 요약 복사 & 인스타 스토리 카드 PNG 저장</p>
+                </div>
+                <button onClick={() => setShowRecapModal(false)} className={theme.closeBtn}>
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto flex-1 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>인스타 계정 표기</label>
+                    <input
+                      type="text"
+                      value={recapInstaHandle}
+                      onChange={e => {
+                        setRecapInstaHandle(e.target.value);
+                        try { localStorage.setItem('chong2_insta_handle', e.target.value); } catch (err) {}
+                      }}
+                      placeholder="@chongchong_fc"
+                      className={`${theme.input} w-full text-xs font-bold`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>카드 한 줄 코멘트 (선택)</label>
+                    <input
+                      type="text"
+                      value={recapHighlightNote}
+                      onChange={e => setRecapHighlightNote(e.target.value)}
+                      placeholder="예: 오늘도 불태웠다 총총 FC 🔥"
+                      maxLength={34}
+                      className={`${theme.input} w-full text-xs`}
+                    />
+                  </div>
+                </div>
+
+                <div className={`${theme.subcard} p-4`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-bold text-slate-400">카톡 공유용 요약 미리보기</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyRecapText}
+                      className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full transition-colors ${
+                        copiedRecapText
+                          ? 'bg-emerald-500 text-white'
+                          : 'bg-blue-500/15 text-blue-500 hover:bg-blue-500/25'
+                      }`}
+                    >
+                      {copiedRecapText ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedRecapText ? '복사 완료!' : '텍스트 복사'}
+                    </button>
+                  </div>
+                  <pre className={`text-xs ${theme.textTitle} whitespace-pre-wrap font-sans leading-relaxed`}>
+                    {recapText}
+                  </pre>
+                </div>
+              </div>
+
+              <div className={`p-4 border-t ${theme.divider} flex gap-2 shrink-0`}>
+                <button
+                  type="button"
+                  onClick={handleCopyRecapText}
+                  className={`flex-1 py-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                    darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Copy size={14} /> 카톡 요약 복사
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadInstaRecapImage({
+                      date: recapInfo.date,
+                      location: recapInfo.location,
+                      attendeeCount: recapInfo.attendeeCount,
+                      rounds: liveRounds,
+                      standings: liveStandings,
+                      scorer: recapInfo.scorer,
+                      assister: recapInfo.assister,
+                      instaHandle: recapInstaHandle,
+                      highlightNote: recapHighlightNote,
+                      teamBibColors
+                    })
+                  }
+                  className="flex-[1.5] py-3 rounded-2xl text-xs font-bold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-sm flex items-center justify-center gap-1.5"
+                >
+                  <Instagram size={15} /> 인스타 카드 저장 (9:16)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showMvpModal && (
         <div className={`${theme.modalBackdrop} z-[100]`}>
