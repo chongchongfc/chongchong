@@ -982,6 +982,84 @@ const downloadInstaRecapImage = ({
   triggerCanvasDownload(canvas, `총총FC_${date}_인스타_${isFeed ? '피드' : '스토리'}.png`);
 };
 
+// 시즌/월간 어워드 결산 카드 PNG 저장 (2x Retina)
+const downloadSeasonAwardImage = ({ periodLabel, matchCount, awards }) => {
+  const W = 540;
+  const H = 760;
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#001E42');
+  bg.addColorStop(0.55, '#0F172A');
+  bg.addColorStop(1, '#1E1B4B');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(W / 2, 110, 20, W / 2, 110, 260);
+  glow.addColorStop(0, 'rgba(251, 191, 36, 0.25)');
+  glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('YONSEI GSA · CHONGCHONG FC AWARDS', W / 2, 54);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 32px sans-serif';
+  ctx.fillText(`🏆 ${periodLabel} 어워드`, W / 2, 98);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '600 13px sans-serif';
+  ctx.fillText(`총 ${matchCount}경기 기준 결산`, W / 2, 126);
+
+  const items = [
+    { icon: '🔥', title: '득점왕 (TOP SCORER)', name: awards.topScorer ? awards.topScorer.name : '-', stat: awards.topScorer ? `${awards.topScorer.goals}골` : '-', color: '#60A5FA' },
+    { icon: '👟', title: '도움왕 (TOP ASSISTER)', name: awards.topAssister ? awards.topAssister.name : '-', stat: awards.topAssister ? `${awards.topAssister.assists}도움` : '-', color: '#34D399' },
+    { icon: '🗓️', title: '개근왕 (IRON MAN)', name: awards.topAttendance ? awards.topAttendance.name : '-', stat: awards.topAttendance ? `${awards.topAttendance.attendance}회 출석` : '-', color: '#FBBF24' },
+    { icon: '📈', title: '효율왕 · MIP (경기당 공포)', name: awards.mip ? awards.mip.name : '-', stat: awards.mip ? `경기당 ${awards.mip.ppg}공포` : '-', color: '#C084FC' },
+    { icon: '🤝', title: '최고의 콤비 (BEST DUO)', name: awards.bestDuo ? `${awards.bestDuo.nameA} × ${awards.bestDuo.nameB}` : '-', stat: awards.bestDuo ? `같은 팀 ${awards.bestDuo.count}회` : '-', color: '#F472B6' },
+  ];
+
+  items.forEach((item, idx) => {
+    const y = 156 + idx * 106;
+    drawRoundedRect(ctx, 36, y, W - 72, 90, 22);
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`${item.icon} ${item.title}`, 58, y + 30);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 22px sans-serif';
+    ctx.fillText(item.name, 58, y + 66);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = item.color;
+    ctx.font = '900 18px sans-serif';
+    ctx.fillText(item.stat, W - 58, y + 64);
+  });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('@yonsei_gsa.fc · chong2.vercel.app', W / 2, H - 30);
+
+  triggerCanvasDownload(canvas, `총총FC_${periodLabel.replace(/\s+/g, '_')}_어워드.png`);
+};
+
+
 
 const calculateExpireDate = (type, dateStr) => {
   if (type === '연납형') {
@@ -1403,6 +1481,82 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
     [player, players, records, schedules]
   );
 
+  // 월간 출석 캘린더 월 상태 (YYYY-MM)
+  const [calMonth, setCalMonth] = useState(() => {
+    const latest = history[0]?.date;
+    if (latest && latest.length >= 7) return latest.slice(0, 7);
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+
+  const shiftCalMonth = (delta) => {
+    const [y, m] = calMonth.split('-').map(Number);
+    const dt = new Date(y, m - 1 + delta, 1);
+    setCalMonth(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  // 최근 5경기 컨디션 폼 분석
+  const recentFormInfo = useMemo(() => {
+    const recent5 = history.slice(0, 5).reverse();
+    if (recent5.length === 0) return { recent5: [], label: '기록 대기', tone: 'slate', avgPts: 0 };
+    const totalPts = recent5.reduce((s, r) => s + Number(r.goals || 0) + Number(r.assists || 0), 0);
+    const avgPts = totalPts / recent5.length;
+    const careerAvg = attendanceCount > 0 ? (totalGoals + totalAssists) / attendanceCount : 0;
+    let label = '⚡ 안정적 폼';
+    let tone = 'blue';
+    if (avgPts >= 1.4 || (avgPts > careerAvg + 0.35 && totalPts >= 2)) {
+      label = '🔥 최상 폼 (상승세)';
+      tone = 'rose';
+    } else if (totalPts === 0 && recent5.length >= 2) {
+      label = '❄️ 예열 중';
+      tone = 'slate';
+    }
+    return { recent5, label, tone, avgPts: Number(avgPts.toFixed(2)) };
+  }, [history, attendanceCount, totalGoals, totalAssists]);
+
+  // 월간 출석 캘린더 셀 데이터
+  const monthlyCalendar = useMemo(() => {
+    const [y, m] = calMonth.split('-').map(Number);
+    const firstDay = new Date(y, m - 1, 1).getDay();
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const clubMatchDates = new Set(
+      [...schedules.map(s => s.date), ...records.map(r => r.date)]
+        .filter(d => d && String(d).startsWith(calMonth))
+    );
+    const myMonthRecs = {};
+    records
+      .filter(r => r.player_id === player.id && r.date && String(r.date).startsWith(calMonth))
+      .forEach(r => { myMonthRecs[r.date] = r; });
+
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push({ empty: true, key: `e-${i}` });
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${calMonth}-${String(day).padStart(2, '0')}`;
+      const rec = myMonthRecs[dateStr];
+      const hasClubMatch = clubMatchDates.has(dateStr);
+      cells.push({
+        empty: false,
+        key: dateStr,
+        day,
+        dateStr,
+        attended: !!rec,
+        hasClubMatch,
+        goals: rec ? Number(rec.goals || 0) : 0,
+        assists: rec ? Number(rec.assists || 0) : 0
+      });
+    }
+    const attendedList = Object.values(myMonthRecs);
+    return {
+      year: y,
+      month: m,
+      cells,
+      clubCount: clubMatchDates.size,
+      attendedCount: attendedList.length,
+      goals: attendedList.reduce((s, r) => s + Number(r.goals || 0), 0),
+      assists: attendedList.reduce((s, r) => s + Number(r.assists || 0), 0)
+    };
+  }, [calMonth, schedules, records, player.id]);
+
   const chartData = [
     { subject: '밸런스', A: player.balance, fullMark: 10 },
     { subject: '패스', A: player.passing, fullMark: 10 },
@@ -1658,6 +1812,127 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
                 ) : (
                   <p className="text-xs text-slate-400 py-3 text-center">경기 기록이 없습니다.</p>
                 )}
+              </div>
+
+              {/* 최근 5경기 컨디션 폼 그래프 */}
+              <div className={`${theme.subcard} p-4`}>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className={`font-bold text-sm ${theme.textTitle}`}>📈 최근 5경기 컨디션 폼</h3>
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                      recentFormInfo.tone === 'rose'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : recentFormInfo.tone === 'blue'
+                          ? 'bg-blue-500/15 text-blue-500'
+                          : darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {recentFormInfo.label} · 평균 {recentFormInfo.avgPts}공포
+                  </span>
+                </div>
+                {recentFormInfo.recent5.length > 0 ? (
+                  <div className="grid grid-cols-5 gap-2 items-end pt-2">
+                    {recentFormInfo.recent5.map(r => {
+                      const pts = Number(r.goals || 0) + Number(r.assists || 0);
+                      const maxPts = Math.max(2, ...recentFormInfo.recent5.map(x => Number(x.goals || 0) + Number(x.assists || 0)));
+                      const barH = Math.max(16, Math.round((pts / maxPts) * 64));
+                      return (
+                        <div key={r.id || r.date} className="flex flex-col items-center gap-1">
+                          <span className="text-[10px] font-bold text-blue-500 tabular-nums">
+                            {pts > 0 ? `${r.goals || 0}G ${r.assists || 0}A` : '출전'}
+                          </span>
+                          <div className="w-full h-16 flex items-end justify-center">
+                            <div
+                              style={{ height: `${barH}px` }}
+                              className={`w-7 rounded-t-xl transition-all ${
+                                pts >= 2
+                                  ? 'bg-gradient-to-t from-blue-600 to-indigo-400'
+                                  : pts === 1
+                                    ? 'bg-emerald-500'
+                                    : darkMode ? 'bg-white/20' : 'bg-slate-300'
+                              }`}
+                            />
+                          </div>
+                          <span className="text-[10px] text-slate-400 tabular-nums">{String(r.date).slice(5)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 py-3 text-center">최근 출전 기록이 없습니다.</p>
+                )}
+              </div>
+
+              {/* 월간 출석 캘린더 */}
+              <div className={`${theme.subcard} p-4`}>
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className={`font-bold text-sm ${theme.textTitle}`}>📅 월간 출석 캘린더</h3>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => shiftCalMonth(-1)}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-200' : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'}`}
+                    >
+                      ◀
+                    </button>
+                    <span className={`text-xs font-extrabold px-2 tabular-nums ${theme.textTitle}`}>
+                      {monthlyCalendar.year}.{String(monthlyCalendar.month).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => shiftCalMonth(1)}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-200' : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'}`}
+                    >
+                      ▶
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 mb-1">
+                  {['일', '월', '화', '수', '목', '금', '토'].map(d => (
+                    <div key={d} className={d === '일' ? 'text-rose-400' : d === '토' ? 'text-blue-400' : ''}>{d}</div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {monthlyCalendar.cells.map(c => {
+                    if (c.empty) return <div key={c.key} className="h-8" />;
+                    const hasPts = c.goals + c.assists > 0;
+                    return (
+                      <div
+                        key={c.key}
+                        title={
+                          c.attended
+                            ? `${c.dateStr} 출석 (${c.goals}골 ${c.assists}도움)`
+                            : c.hasClubMatch
+                              ? `${c.dateStr} 경기 결석`
+                              : c.dateStr
+                        }
+                        className={`h-8 rounded-xl flex flex-col items-center justify-center text-[11px] font-bold relative tabular-nums ${
+                          c.attended
+                            ? hasPts
+                              ? 'bg-blue-600 text-white shadow-sm ring-2 ring-amber-400/70'
+                              : 'bg-emerald-500 text-white shadow-sm'
+                            : c.hasClubMatch
+                              ? darkMode ? 'bg-white/10 text-slate-400 border border-dashed border-white/20' : 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300'
+                              : darkMode ? 'text-slate-500' : 'text-slate-400'
+                        }`}
+                      >
+                        <span>{c.day}</span>
+                        {c.attended && hasPts && (
+                          <span className="w-1 h-1 rounded-full bg-amber-300 absolute bottom-1" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className={`mt-3 pt-2.5 border-t ${theme.divider} flex flex-wrap items-center justify-between gap-2 text-[11px]`}>
+                  <span className={`font-bold ${theme.textTitle}`}>
+                    {monthlyCalendar.month}월 출석 {monthlyCalendar.attendedCount}/{monthlyCalendar.clubCount}경기
+                  </span>
+                  <span className="font-bold text-blue-500">
+                    ⚽ {monthlyCalendar.goals}골 · 👟 {monthlyCalendar.assists}도움
+                  </span>
+                </div>
               </div>
 
               <div className={`${theme.subcard} p-4`}>
@@ -1985,6 +2260,20 @@ export default function FutsalCloudApp() {
   const [recapCardFormat, setRecapCardFormat] = useState('story');
   const [recapHighlightNote, setRecapHighlightNote] = useState('');
   const [copiedRecapText, setCopiedRecapText] = useState(false);
+
+  // 운영진 참가비·뒤풀이 N빵 정산 계산기 상태
+  const [showSettlementCalc, setShowSettlementCalc] = useState(false);
+  const [settleFieldCost, setSettleFieldCost] = useState('120000');
+  const [settleDrinkCost, setSettleDrinkCost] = useState('0');
+  const [settleLateFee, setSettleLateFee] = useState('2000');
+  const [settlePartyTotal, setSettlePartyTotal] = useState('0');
+  const [settleRoundUp100, setSettleRoundUp100] = useState(true);
+  const [copiedSettleText, setCopiedSettleText] = useState(false);
+
+  // 시즌(1월~12월) / 월간 어워드 결산 보드 상태
+  const [awardMode, setAwardMode] = useState('season'); // 'season' | 'month'
+  const [awardYear, setAwardYear] = useState(() => String(new Date().getFullYear()));
+  const [awardMonth, setAwardMonth] = useState(() => String(new Date().getMonth() + 1).padStart(2, '0'));
   const [timerSeconds, setTimerSeconds] = useState(900); // 15분
   const [isTimerRunning, setIsTimerRunning] = useState(false);
 
@@ -3779,6 +4068,161 @@ export default function FutsalCloudApp() {
     const lateCount = attendedPlayers.filter(p => checkStatusMap[p.id]?.late).length;
     return { total: attendedPlayers.length, feeTargets: feeTargets.length, paidCount, lateCount };
   }, [players, tempAttendance, checkStatusMap]);
+
+  // 운영진 참가비·뒤풀이 N빵 정산 요약 계산
+  const settlementSummary = useMemo(() => {
+    const attendedPlayers = players.filter(p => tempAttendance.includes(p.id));
+    const starsCount = attendedPlayers.filter(p => p.group === '스타즈').length;
+    const regularCount = attendedPlayers.filter(p => p.group !== '스타즈' && p.group !== '게스트').length;
+    const guestCount = attendedPlayers.filter(p => p.group === '게스트').length;
+    const lateCount = attendedPlayers.filter(p => checkStatusMap[p.id]?.late).length;
+
+    const matchFeeIncome = (regularCount + guestCount) * 10000;
+    const lateFeeIncome = lateCount * (Number(settleLateFee) || 0);
+    const totalIncome = matchFeeIncome + lateFeeIncome;
+    const totalExpense = (Number(settleFieldCost) || 0) + (Number(settleDrinkCost) || 0);
+    const netBalance = totalIncome - totalExpense;
+
+    const sched = schedules.find(s => s.date === selectedDate);
+    const matchPartyCount = records.filter(r => r.date === selectedDate && r.party_attendance).length;
+    const onlyPartyCount = sched?.party_guests ? sched.party_guests.split(',').filter(Boolean).length : 0;
+    const totalPartyCount = matchPartyCount + onlyPartyCount;
+    const partyTotalNum = Number(settlePartyTotal) || 0;
+    const rawPerPerson = totalPartyCount > 0 ? partyTotalNum / totalPartyCount : 0;
+    const partyPerPerson = settleRoundUp100
+      ? Math.ceil(rawPerPerson / 100) * 100
+      : Math.round(rawPerPerson);
+
+    return {
+      totalAttendees: attendedPlayers.length,
+      starsCount,
+      regularCount,
+      guestCount,
+      lateCount,
+      matchFeeIncome,
+      lateFeeIncome,
+      totalIncome,
+      totalExpense,
+      netBalance,
+      totalPartyCount,
+      partyTotalNum,
+      partyPerPerson
+    };
+  }, [players, tempAttendance, checkStatusMap, settleFieldCost, settleDrinkCost, settleLateFee, settlePartyTotal, settleRoundUp100, schedules, selectedDate, records]);
+
+  const handleCopySettlementText = async () => {
+    const s = settlementSummary;
+    const lines = [
+      `[💰 총총 FC ${selectedDate} 정산 안내]`,
+      `👥 참석: 총 ${s.totalAttendees}명 (스타즈 ${s.starsCount} · 일반 ${s.regularCount} · 게스트 ${s.guestCount}${s.lateCount > 0 ? ` · 지각 ${s.lateCount}` : ''})`,
+      '',
+      `📥 참가비 수입: ${s.totalIncome.toLocaleString()}원`,
+      `📤 구장·음료 지출: ${s.totalExpense.toLocaleString()}원`,
+      `📊 회비 차액: ${s.netBalance >= 0 ? '+' : ''}${s.netBalance.toLocaleString()}원`,
+    ];
+    if (s.partyTotalNum > 0 && s.totalPartyCount > 0) {
+      lines.push(
+        '',
+        `🍻 뒷풀이 정산 (${s.totalPartyCount}명 N빵)`,
+        `• 총액: ${s.partyTotalNum.toLocaleString()}원`,
+        `• 1인당: ${s.partyPerPerson.toLocaleString()}원`
+      );
+    }
+    lines.push('', "🏦 입금 계좌: '79422633613 카카오뱅크'");
+    const txt = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(txt);
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedSettleText(true);
+    setTimeout(() => setCopiedSettleText(false), 2000);
+  };
+
+  // 시즌(1월~12월) 연도 목록 & 어워드 결산 집계
+  const availableSeasonYears = useMemo(() => {
+    const set = new Set([String(new Date().getFullYear())]);
+    records.forEach(r => { if (r.date && r.date.length >= 4) set.add(r.date.slice(0, 4)); });
+    schedules.forEach(s => { if (s.date && s.date.length >= 4) set.add(s.date.slice(0, 4)); });
+    return Array.from(set).sort((a, b) => (a < b ? 1 : -1));
+  }, [records, schedules]);
+
+  const seasonAwardData = useMemo(() => {
+    const prefix = awardMode === 'season' ? `${awardYear}-` : `${awardYear}-${awardMonth}`;
+    const periodLabel = awardMode === 'season' ? `${awardYear} 시즌` : `${awardYear}년 ${Number(awardMonth)}월`;
+    const filtered = records.filter(r => r.date && String(r.date).startsWith(prefix));
+    const matchDates = new Set(filtered.map(r => r.date));
+
+    const stats = {};
+    players.forEach(p => {
+      if (p.group === '게스트') return;
+      stats[p.id] = { id: p.id, name: p.name, goals: 0, assists: 0, attendance: 0 };
+    });
+
+    const teamGroups = {};
+    filtered.forEach(r => {
+      if (stats[r.player_id]) {
+        stats[r.player_id].goals += Number(r.goals || 0);
+        stats[r.player_id].assists += Number(r.assists || 0);
+        stats[r.player_id].attendance += 1;
+      }
+      if (Number(r.team) > 0) {
+        const key = `${r.date}_${r.team}`;
+        if (!teamGroups[key]) teamGroups[key] = [];
+        teamGroups[key].push(r.player_id);
+      }
+    });
+
+    const arr = Object.values(stats).filter(p => p.attendance > 0);
+    const topScorer = [...arr].sort((a, b) => b.goals - a.goals || b.attendance - a.attendance)[0];
+    const topAssister = [...arr].sort((a, b) => b.assists - a.assists || b.attendance - a.attendance)[0];
+    const topAttendance = [...arr].sort((a, b) => b.attendance - a.attendance || (b.goals + b.assists) - (a.goals + a.assists))[0];
+
+    const minAttForMip = awardMode === 'season' ? 3 : 2;
+    const mipCandidates = arr
+      .filter(p => p.attendance >= Math.min(minAttForMip, Math.max(1, matchDates.size)))
+      .map(p => ({ ...p, ppg: ((p.goals + p.assists) / p.attendance).toFixed(2) }))
+      .sort((a, b) => Number(b.ppg) - Number(a.ppg) || (b.goals + b.assists) - (a.goals + a.assists));
+    const mip = mipCandidates[0] && Number(mipCandidates[0].ppg) > 0 ? mipCandidates[0] : null;
+
+    const duoCounts = {};
+    Object.values(teamGroups).forEach(ids => {
+      const uniq = Array.from(new Set(ids)).filter(id => stats[id]);
+      for (let i = 0; i < uniq.length; i++) {
+        for (let j = i + 1; j < uniq.length; j++) {
+          const [a, b] = [uniq[i], uniq[j]].sort();
+          const k = `${a}__${b}`;
+          duoCounts[k] = (duoCounts[k] || 0) + 1;
+        }
+      }
+    });
+    let bestDuo = null;
+    Object.entries(duoCounts).forEach(([k, count]) => {
+      if (!bestDuo || count > bestDuo.count) {
+        const [a, b] = k.split('__');
+        if (stats[a] && stats[b]) {
+          bestDuo = { nameA: stats[a].name, nameB: stats[b].name, count };
+        }
+      }
+    });
+
+    return {
+      periodLabel,
+      matchCount: matchDates.size,
+      awards: {
+        topScorer: topScorer && topScorer.goals > 0 ? topScorer : null,
+        topAssister: topAssister && topAssister.assists > 0 ? topAssister : null,
+        topAttendance: topAttendance || null,
+        mip,
+        bestDuo
+      }
+    };
+  }, [records, players, awardMode, awardYear, awardMonth]);
 
   return (
     <div
@@ -5662,8 +6106,128 @@ export default function FutsalCloudApp() {
                 <span className="px-3 py-1 rounded-full bg-rose-500/15 text-rose-500">
                   지각 {attendanceFeeSummary.lateCount}명
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSettlementCalc(prev => !prev)}
+                  className="px-3.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                >
+                  {showSettlementCalc ? '정산 계산기 닫기 ▲' : '🧮 N빵 정산 계산기 ▼'}
+                </button>
               </div>
             </div>
+
+            {/* 운영진 전용 참가비 · 뒤풀이 N빵 정산 계산기 */}
+            {showSettlementCalc && (
+              <Card
+                title={`🧮 ${selectedDate} 참가비 · 뒤풀이 N빵 정산 계산기`}
+                subtitle={`스타즈 ${settlementSummary.starsCount}명(면제) · 일반 ${settlementSummary.regularCount}명 · 게스트 ${settlementSummary.guestCount}명 · 지각 ${settlementSummary.lateCount}명 · 뒷풀이 ${settlementSummary.totalPartyCount}명`}
+                darkMode={darkMode}
+                action={
+                  <button
+                    type="button"
+                    onClick={handleCopySettlementText}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
+                      copiedSettleText
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
+                    }`}
+                  >
+                    {copiedSettleText ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedSettleText ? '정산 공지 복사됨!' : '카톡 정산 공지 복사'}
+                  </button>
+                }
+              >
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>구장 대관료 (원)</label>
+                      <input
+                        type="number"
+                        step="1000"
+                        value={settleFieldCost}
+                        onChange={e => setSettleFieldCost(e.target.value)}
+                        className={`${theme.input} w-full font-bold tabular-nums`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>음료·기타 비용 (원)</label>
+                      <input
+                        type="number"
+                        step="1000"
+                        value={settleDrinkCost}
+                        onChange={e => setSettleDrinkCost(e.target.value)}
+                        className={`${theme.input} w-full font-bold tabular-nums`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>지각비 단가 (원)</label>
+                      <input
+                        type="number"
+                        step="500"
+                        value={settleLateFee}
+                        onChange={e => setSettleLateFee(e.target.value)}
+                        className={`${theme.input} w-full font-bold tabular-nums`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>뒷풀이 총액 (원)</label>
+                      <input
+                        type="number"
+                        step="1000"
+                        value={settlePartyTotal}
+                        onChange={e => setSettlePartyTotal(e.target.value)}
+                        className={`${theme.input} w-full font-bold tabular-nums`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className={`${theme.subcard} p-3.5`}>
+                      <p className={`text-[11px] font-bold ${theme.textSub}`}>참가비·지각비 총 수입</p>
+                      <p className="text-xl font-black text-blue-500 tabular-nums mt-0.5">
+                        {settlementSummary.totalIncome.toLocaleString()}원
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        참가비 {settlementSummary.matchFeeIncome.toLocaleString()} + 지각비 {settlementSummary.lateFeeIncome.toLocaleString()}
+                      </p>
+                    </div>
+
+                    <div className={`${theme.subcard} p-3.5`}>
+                      <p className={`text-[11px] font-bold ${theme.textSub}`}>구장·음료 차액 (회비 잔액)</p>
+                      <p className={`text-xl font-black tabular-nums mt-0.5 ${settlementSummary.netBalance >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                        {settlementSummary.netBalance >= 0 ? '+' : ''}{settlementSummary.netBalance.toLocaleString()}원
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        총 지출 {settlementSummary.totalExpense.toLocaleString()}원 기준
+                      </p>
+                    </div>
+
+                    <div className={`${theme.subcard} p-3.5`}>
+                      <div className="flex items-center justify-between">
+                        <p className={`text-[11px] font-bold ${theme.textSub}`}>🍻 뒷풀이 1인당 N빵</p>
+                        <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settleRoundUp100}
+                            onChange={e => setSettleRoundUp100(e.target.checked)}
+                            className="rounded accent-blue-600"
+                          />
+                          100원 올림
+                        </label>
+                      </div>
+                      <p className="text-xl font-black text-purple-500 tabular-nums mt-0.5">
+                        {settlementSummary.totalPartyCount > 0
+                          ? `${settlementSummary.partyPerPerson.toLocaleString()}원`
+                          : '인원 없음'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        뒷풀이 참석 {settlementSummary.totalPartyCount}명 기준
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {['남성', '여성'].map(gender => {
@@ -6234,6 +6798,107 @@ export default function FutsalCloudApp() {
         {/* --- 5. 랭킹 --- */}
         {activeTab === 'scoreboard' && (
           <div className="space-y-4">
+            {/* 시즌(1~12월) · 월간 어워드 결산 보드 */}
+            <Card
+              title={`🏆 ${seasonAwardData.periodLabel} 어워드`}
+              subtitle={`1월~12월 정규 시즌 기준 · 총 ${seasonAwardData.matchCount}경기 결산`}
+              darkMode={darkMode}
+              action={
+                <button
+                  type="button"
+                  onClick={() => downloadSeasonAwardImage(seasonAwardData)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-amber-950 shadow-sm transition-all active:scale-95"
+                >
+                  <Camera size={13} /> 어워드 PNG 저장
+                </button>
+              }
+            >
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <div className={`inline-flex p-1 rounded-full ${darkMode ? 'bg-white/10' : 'bg-slate-100'}`}>
+                  {[
+                    { id: 'season', label: '연간 시즌 (1~12월)' },
+                    { id: 'month', label: '월간 결산' }
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAwardMode(opt.id)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold transition-all ${
+                        awardMode === opt.id
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : theme.textSub
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  value={awardYear}
+                  onChange={e => setAwardYear(e.target.value)}
+                  className={`${theme.input} py-1.5 text-xs font-bold`}
+                >
+                  {availableSeasonYears.map(y => (
+                    <option key={y} value={y}>{y}년</option>
+                  ))}
+                </select>
+
+                {awardMode === 'month' && (
+                  <select
+                    value={awardMonth}
+                    onChange={e => setAwardMonth(e.target.value)}
+                    className={`${theme.input} py-1.5 text-xs font-bold`}
+                  >
+                    {Array.from({ length: 12 }).map((_, idx) => {
+                      const mm = String(idx + 1).padStart(2, '0');
+                      return <option key={mm} value={mm}>{idx + 1}월</option>;
+                    })}
+                  </select>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                {[
+                  {
+                    icon: '🔥', label: '득점왕',
+                    name: seasonAwardData.awards.topScorer?.name || '-',
+                    stat: seasonAwardData.awards.topScorer ? `${seasonAwardData.awards.topScorer.goals}골` : '기록 없음',
+                    accent: 'text-blue-500'
+                  },
+                  {
+                    icon: '👟', label: '도움왕',
+                    name: seasonAwardData.awards.topAssister?.name || '-',
+                    stat: seasonAwardData.awards.topAssister ? `${seasonAwardData.awards.topAssister.assists}도움` : '기록 없음',
+                    accent: 'text-emerald-500'
+                  },
+                  {
+                    icon: '🗓️', label: '개근왕',
+                    name: seasonAwardData.awards.topAttendance?.name || '-',
+                    stat: seasonAwardData.awards.topAttendance ? `${seasonAwardData.awards.topAttendance.attendance}회 출석` : '기록 없음',
+                    accent: 'text-amber-500'
+                  },
+                  {
+                    icon: '📈', label: '효율왕 (MIP)',
+                    name: seasonAwardData.awards.mip?.name || '-',
+                    stat: seasonAwardData.awards.mip ? `경기당 ${seasonAwardData.awards.mip.ppg}공포` : '기록 없음',
+                    accent: 'text-purple-500'
+                  },
+                  {
+                    icon: '🤝', label: '최고의 콤비',
+                    name: seasonAwardData.awards.bestDuo ? `${seasonAwardData.awards.bestDuo.nameA} × ${seasonAwardData.awards.bestDuo.nameB}` : '-',
+                    stat: seasonAwardData.awards.bestDuo ? `같은 팀 ${seasonAwardData.awards.bestDuo.count}회` : '기록 없음',
+                    accent: 'text-pink-500'
+                  },
+                ].map(item => (
+                  <div key={item.label} className={`${theme.subcard} p-3.5 text-center flex flex-col justify-between`}>
+                    <p className={`text-[11px] font-bold ${theme.textSub}`}>{item.icon} {item.label}</p>
+                    <p className={`text-sm sm:text-base font-black ${theme.textTitle} mt-1.5 truncate`}>{item.name}</p>
+                    <p className={`text-xs font-extrabold ${item.accent} mt-1 tabular-nums`}>{item.stat}</p>
+                  </div>
+                ))}
+              </div>
+            </Card>
             <div className="flex flex-wrap justify-center gap-2.5">
               <div className={`inline-flex backdrop-blur-xl border p-1 rounded-full shadow-sm ${
                 darkMode ? 'bg-slate-900/75 border-white/15' : 'bg-white/75 border-white/80'
