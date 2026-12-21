@@ -8,7 +8,8 @@ import {
   ChevronUp, ChevronDown, Instagram, Youtube, MessageCircle,
   LogIn, LogOut, Star, Clock, Bell, Download, UserPlus,
   PieChart as PieChartIcon, TrendingUp, Settings, Send, Crown, Home,
-  ThumbsUp, AlertTriangle, Search, MapPin, ChevronRight, Check, Lock
+  ThumbsUp, AlertTriangle, Search, MapPin, ChevronRight, Check, Lock,
+  Sun, Moon, Camera, Sparkles, Flame, CreditCard, Zap
 } from 'lucide-react';
 import {
   Radar, RadarChart, PolarGrid, PolarAngleAxis,
@@ -23,17 +24,30 @@ const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
 
-// Apple Liquid Glass × Samsung One UI 공통 스타일 토큰
-const GLASS_CARD =
-  'bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_8px_32px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/[0.03] rounded-[28px]';
-const GLASS_SUBCARD =
-  'bg-slate-50/75 backdrop-blur-md border border-slate-200/70 rounded-2xl';
-const GLASS_INPUT =
-  'bg-white/80 border border-slate-200/80 rounded-2xl px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 transition-all';
-const GLASS_MODAL_BACKDROP =
-  'fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4';
-const GLASS_MODAL_SHEET =
-  'bg-white/90 backdrop-blur-2xl border border-white/90 shadow-[0_24px_64px_rgba(15,23,42,0.22)] rounded-t-[32px] sm:rounded-[30px] overflow-hidden flex flex-col';
+// Apple Liquid Glass × Samsung One UI 라이트/다크 테마 토큰
+const getTheme = (dark) => ({
+  card: dark
+    ? 'bg-slate-900/70 backdrop-blur-2xl border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/5 rounded-[28px]'
+    : 'bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_8px_32px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/5 rounded-[28px]',
+  subcard: dark
+    ? 'bg-slate-800/65 backdrop-blur-md border border-white/10 rounded-2xl'
+    : 'bg-slate-50/75 backdrop-blur-md border border-slate-200/70 rounded-2xl',
+  input: dark
+    ? 'bg-slate-800/90 border border-white/10 rounded-2xl px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 transition-all'
+    : 'bg-white/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 transition-all',
+  modalBackdrop:
+    'fixed inset-0 bg-slate-950/50 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4',
+  modalSheet: dark
+    ? 'bg-slate-900/90 backdrop-blur-2xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.6)] rounded-t-[32px] sm:rounded-[30px] overflow-hidden flex flex-col text-slate-100'
+    : 'bg-white/90 backdrop-blur-2xl border border-white/90 shadow-[0_24px_64px_rgba(15,23,42,0.22)] rounded-t-[32px] sm:rounded-[30px] overflow-hidden flex flex-col text-slate-800',
+  textTitle: dark ? 'text-slate-50' : 'text-slate-900',
+  textSub: dark ? 'text-slate-400' : 'text-slate-500',
+  divider: dark ? 'border-white/10' : 'border-slate-200/70',
+  rowHover: dark ? 'hover:bg-white/5' : 'hover:bg-blue-50/40',
+  closeBtn: dark
+    ? 'w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-200 transition-colors'
+    : 'w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200/80 flex items-center justify-center text-slate-600 transition-colors',
+});
 
 const getTodayDateString = () => {
   const today = new Date();
@@ -198,7 +212,7 @@ const calculateDynamicLevel = (player, allRecords = [], schedules = [], allPlaye
   );
 };
 
-// --- 과거 레벨 변화 추이를 계산하는 헬퍼 함수 ---
+// --- 과거 레벨 변화 추이 ---
 const getHistoricalTrend = (player, records, schedules, allPlayers) => {
   if (!player) return [];
   const playerRecords = records
@@ -217,6 +231,447 @@ const getHistoricalTrend = (player, records, schedules, allPlayers) => {
       level: level
     };
   });
+};
+
+// --- 환상의 콤비 & 라이벌 분석 ---
+const getPlayerChemistryAndRival = (player, allPlayers, allRecords, schedules) => {
+  if (!player) return { bestPartner: null, rival: null };
+
+  const playerTeamMatches = allRecords.filter(r => r.player_id === player.id && Number(r.team) > 0);
+  const partnerMap = {};
+
+  playerTeamMatches.forEach(myRec => {
+    const teammates = allRecords.filter(
+      r => r.date === myRec.date && Number(r.team) === Number(myRec.team) && r.player_id !== player.id
+    );
+    teammates.forEach(tm => {
+      if (!partnerMap[tm.player_id]) {
+        partnerMap[tm.player_id] = { id: tm.player_id, sharedGames: 0, combinedPoints: 0 };
+      }
+      partnerMap[tm.player_id].sharedGames += 1;
+      partnerMap[tm.player_id].combinedPoints +=
+        Number(myRec.goals || 0) + Number(myRec.assists || 0) +
+        Number(tm.goals || 0) + Number(tm.assists || 0);
+    });
+  });
+
+  const partnerCandidates = Object.values(partnerMap)
+    .map(item => {
+      const p = allPlayers.find(pl => pl.id === item.id);
+      if (!p || p.group === '게스트') return null;
+      return {
+        player: p,
+        sharedGames: item.sharedGames,
+        combinedPoints: item.combinedPoints,
+        avgPoints: Number((item.combinedPoints / item.sharedGames).toFixed(2))
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) =>
+      b.sharedGames >= 2 && a.sharedGames < 2 ? 1
+      : a.sharedGames >= 2 && b.sharedGames < 2 ? -1
+      : b.avgPoints !== a.avgPoints ? b.avgPoints - a.avgPoints
+      : b.sharedGames - a.sharedGames
+    );
+
+  const myLevel = calculateDynamicLevel(player, allRecords, schedules, allPlayers);
+  const sameGenderPool = allPlayers.filter(
+    p => p.id !== player.id && p.group !== '게스트' && p.gender === player.gender
+  );
+  const rivalPool = sameGenderPool.length > 0
+    ? sameGenderPool
+    : allPlayers.filter(p => p.id !== player.id && p.group !== '게스트');
+
+  let rival = null;
+  let minDiff = Infinity;
+  rivalPool.forEach(cand => {
+    const candLv = calculateDynamicLevel(cand, allRecords, schedules, allPlayers);
+    const diff = Math.abs(candLv - myLevel);
+    if (diff < minDiff) {
+      minDiff = diff;
+      rival = { player: cand, level: candLv, diff: Number(diff.toFixed(2)) };
+    }
+  });
+
+  return {
+    bestPartner: partnerCandidates[0] || null,
+    rival
+  };
+};
+
+const getClubTopCombos = (allPlayers, allRecords) => {
+  const pairMap = {};
+  const byMatchTeam = {};
+
+  allRecords.forEach(r => {
+    if (!Number(r.team)) return;
+    const key = `${r.date}__${r.team}`;
+    if (!byMatchTeam[key]) byMatchTeam[key] = [];
+    byMatchTeam[key].push(r);
+  });
+
+  Object.values(byMatchTeam).forEach(group => {
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const a = group[i];
+        const b = group[j];
+        const [id1, id2] = String(a.player_id) < String(b.player_id)
+          ? [a.player_id, b.player_id]
+          : [b.player_id, a.player_id];
+        const pairKey = `${id1}__${id2}`;
+        if (!pairMap[pairKey]) {
+          pairMap[pairKey] = { id1, id2, sharedGames: 0, combinedPoints: 0 };
+        }
+        pairMap[pairKey].sharedGames += 1;
+        pairMap[pairKey].combinedPoints +=
+          Number(a.goals || 0) + Number(a.assists || 0) +
+          Number(b.goals || 0) + Number(b.assists || 0);
+      }
+    }
+  });
+
+  return Object.values(pairMap)
+    .filter(item => item.sharedGames >= 2)
+    .map(item => {
+      const p1 = allPlayers.find(p => p.id === item.id1);
+      const p2 = allPlayers.find(p => p.id === item.id2);
+      if (!p1 || !p2 || p1.group === '게스트' || p2.group === '게스트') return null;
+      return {
+        p1,
+        p2,
+        sharedGames: item.sharedGames,
+        combinedPoints: item.combinedPoints,
+        avgPoints: Number((item.combinedPoints / item.sharedGames).toFixed(2))
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.avgPoints - a.avgPoints || b.sharedGames - a.sharedGames)
+    .slice(0, 5);
+};
+
+// --- Native Canvas 2D 이미지 저장 유틸 (외부 라이브러리 불필요 · 2x 고해상도 PNG) ---
+const drawRoundedRect = (ctx, x, y, w, h, r) => {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+};
+
+const triggerCanvasDownload = (canvas, filename) => {
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = canvas.toDataURL('image/png');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+const downloadPlayerCardImage = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge }) => {
+  const scale = 2;
+  const W = 420;
+  const H = 600;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const isStar = player.group === '스타즈';
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  if (isStar) {
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0.5, '#1e3a8a');
+    grad.addColorStop(1, '#312e81');
+  } else {
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0.5, '#1e293b');
+    grad.addColorStop(1, '#0f766e');
+  }
+
+  drawRoundedRect(ctx, 12, 12, W - 24, H - 24, 34);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // 홀로그램 빛 반사
+  const glow = ctx.createRadialGradient(W * 0.25, H * 0.2, 10, W * 0.25, H * 0.2, 240);
+  glow.addColorStop(0, 'rgba(96, 165, 250, 0.38)');
+  glow.addColorStop(1, 'rgba(96, 165, 250, 0)');
+  ctx.fillStyle = glow;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 헤더
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('CHONGCHONG FC · PLAYER CARD', 40, 56);
+
+  // 등급 뱃지
+  drawRoundedRect(ctx, W - 126, 36, 86, 28, 14);
+  ctx.fillStyle = isStar ? 'rgba(250,204,21,0.22)' : 'rgba(255,255,255,0.14)';
+  ctx.fill();
+  ctx.fillStyle = isStar ? '#fde047' : '#e2e8f0';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(isStar ? '★ STARS' : (player.group || 'MEMBER'), W - 83, 55);
+
+  // 오버롤
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 72px sans-serif';
+  ctx.fillText(String(dynamicLevel), 38, 145);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('AUTO OVR', 42, 168);
+
+  if (topBadge) {
+    ctx.font = '46px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(topBadge.icon, W - 44, 142);
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillText(topBadge.name, W - 44, 166);
+  }
+
+  // 선수 이름
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 34px sans-serif';
+  ctx.fillText(player.name, W / 2, 232);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '600 13px sans-serif';
+  ctx.fillText(`${player.gender} · 출석 ${attendanceCount}회 · ${totalGoals}골 ${totalAssists}도움`, W / 2, 260);
+
+  // 구분선
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(44, 286);
+  ctx.lineTo(W - 44, 286);
+  ctx.stroke();
+
+  // 6대 스탯
+  const stats = [
+    ['BAL', '밸런스', player.balance],
+    ['PAS', '패스', player.passing],
+    ['DRI', '드리블', player.dribble],
+    ['SHO', '슈팅', player.shooting],
+    ['TCH', '터치', player.touch],
+    ['STA', '체력', player.stamina],
+  ];
+
+  stats.forEach((st, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const bx = 42 + col * 176;
+    const by = 310 + row * 72;
+
+    drawRoundedRect(ctx, bx, by, 160, 56, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(st[0], bx + 16, by + 25);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = '500 11px sans-serif';
+    ctx.fillText(st[1], bx + 16, by + 43);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 24px sans-serif';
+    ctx.fillText(String(st[2]), bx + 144, by + 37);
+  });
+
+  // 하단 푸터
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText(`매너 ${player.manner_score ?? 100}점 · chong2.vercel.app`, W / 2, H - 36);
+
+  triggerCanvasDownload(canvas, `총총FC_${player.name}_선수카드.png`);
+};
+
+const downloadMvpCardImage = ({ date, scorer, assister }) => {
+  const scale = 2;
+  const W = 440;
+  const H = 520;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, '#0f172a');
+  grad.addColorStop(0.55, '#1e1b4b');
+  grad.addColorStop(1, '#451a03');
+
+  drawRoundedRect(ctx, 12, 12, W - 24, H - 24, 34);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(`CHONGCHONG FC · ${date}`, W / 2, 64);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 30px sans-serif';
+  ctx.fillText('🏆 MATCH MVP', W / 2, 108);
+
+  let y = 148;
+  if (scorer) {
+    drawRoundedRect(ctx, 36, y, W - 72, 130, 24);
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('🔥 오늘의 득점왕', W / 2, y + 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 34px sans-serif';
+    ctx.fillText(scorer.name, W / 2, y + 78);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(`${scorer.goals} GOALS ⚽`, W / 2, y + 110);
+    y += 150;
+  }
+
+  if (assister) {
+    drawRoundedRect(ctx, 36, y, W - 72, 130, 24);
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('👟 오늘의 도움왕', W / 2, y + 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 34px sans-serif';
+    ctx.fillText(assister.name, W / 2, y + 78);
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(`${assister.assists} ASSISTS 🤝`, W / 2, y + 110);
+  }
+
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('총총 FC 공식 경기 기록 · chong2.vercel.app', W / 2, H - 36);
+
+  triggerCanvasDownload(canvas, `총총FC_${date}_MVP.png`);
+};
+
+const downloadLineupCardImage = ({ date, location, teamsData }) => {
+  const scale = 2;
+  const cols = Math.min(2, Math.max(1, teamsData.length));
+  const rows = Math.ceil(teamsData.length / cols);
+  const maxMembers = Math.max(4, ...teamsData.map(t => t.members.length));
+  const cardH = 88 + maxMembers * 32;
+  const W = cols === 2 ? 780 : 420;
+  const H = 130 + rows * (cardH + 20) + 40;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, '#0f172a');
+  grad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#60a5fa';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`CHONGCHONG FC · MATCH LINEUP`, 32, 46);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 28px sans-serif';
+  ctx.fillText(`${date} 팀 배정표`, 32, 82);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 13px sans-serif';
+  ctx.fillText(`🏟️ ${location || '구장 미정'}`, 32, 108);
+
+  const cardW = cols === 2 ? 348 : 356;
+  const accentColors = ['#3b82f6', '#f43f5e', '#10b981', '#f59e0b'];
+
+  teamsData.forEach((team, idx) => {
+    const c = idx % cols;
+    const r = Math.floor(idx / cols);
+    const x = 32 + c * (cardW + 20);
+    const y = 132 + r * (cardH + 20);
+    const accent = accentColors[idx % accentColors.length];
+
+    drawRoundedRect(ctx, x, y, cardW, cardH, 24);
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.font = '900 20px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`TEAM ${team.teamNo}`, x + 22, y + 36);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 12px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${team.members.length}명 · 평균 Lv.${team.avg}`, x + cardW - 22, y + 35);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(x + 20, y + 52);
+    ctx.lineTo(x + cardW - 20, y + 52);
+    ctx.stroke();
+
+    team.members.forEach((m, mi) => {
+      const my = y + 80 + mi * 32;
+      ctx.beginPath();
+      ctx.arc(x + 28, my - 4, 4, 0, Math.PI * 2);
+      ctx.fillStyle = m.gender === '남성' ? '#60a5fa' : '#f472b6';
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${m.name}${m.group === '스타즈' ? ' ★' : m.group === '게스트' ? ' (G)' : ''}`, x + 42, my);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 13px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`Lv.${m.level}`, x + cardW - 22, my);
+    });
+  });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('chong2.vercel.app', W / 2, H - 18);
+
+  triggerCanvasDownload(canvas, `총총FC_${date}_팀라인업.png`);
 };
 
 const calculateExpireDate = (type, dateStr) => {
@@ -261,14 +716,14 @@ const DdayBadge = ({ dday }) => {
   if (dday === null) return null;
   if (dday < 0) {
     return (
-      <span className="text-[11px] bg-rose-500/10 text-rose-600 px-2 py-0.5 rounded-full font-semibold ml-1 shrink-0">
+      <span className="text-[11px] bg-rose-500/15 text-rose-500 px-2 py-0.5 rounded-full font-semibold ml-1 shrink-0">
         만료됨
       </span>
     );
   }
   if (dday <= 14) {
     return (
-      <span className="text-[11px] bg-amber-500/15 text-amber-700 px-2 py-0.5 rounded-full font-semibold ml-1 shrink-0">
+      <span className="text-[11px] bg-amber-500/15 text-amber-600 px-2 py-0.5 rounded-full font-semibold ml-1 shrink-0">
         D-{dday}
       </span>
     );
@@ -303,7 +758,7 @@ const getPlayerBadges = (player, records) => {
   return BADGE_DEFINITIONS.filter(b => b.check(player, pRecords, totalGoals, totalAssists, attendance));
 };
 
-const PlayerName = ({ player, records = [], hideBadge = false }) => {
+const PlayerName = ({ player, records = [], hideBadge = false, darkMode = false }) => {
   const isStar = player.group === '스타즈';
   const isGuest = player.group === '게스트';
   const dday = isStar ? getDday(player.expire_date) : null;
@@ -315,10 +770,10 @@ const PlayerName = ({ player, records = [], hideBadge = false }) => {
     badges[0];
 
   return (
-    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+    <span className={`inline-flex items-center gap-1.5 font-semibold ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}>
       {isStar && <Star size={14} className="fill-blue-500 text-blue-500 shrink-0" />}
       {isGuest && (
-        <span className="text-[10px] bg-emerald-500/15 text-emerald-700 font-bold px-1.5 py-0.5 rounded-full shrink-0">
+        <span className="text-[10px] bg-emerald-500/20 text-emerald-500 font-bold px-1.5 py-0.5 rounded-full shrink-0">
           G
         </span>
       )}
@@ -330,7 +785,7 @@ const PlayerName = ({ player, records = [], hideBadge = false }) => {
           </span>
         )}
         {isGuest && player.stars_type && (
-          <span className="text-[10px] text-emerald-700 font-medium ml-1.5 bg-emerald-500/10 px-1.5 py-0.5 rounded-full shrink-0">
+          <span className="text-[10px] text-emerald-600 font-medium ml-1.5 bg-emerald-500/15 px-1.5 py-0.5 rounded-full shrink-0">
             초대 {player.stars_type}
           </span>
         )}
@@ -339,32 +794,142 @@ const PlayerName = ({ player, records = [], hideBadge = false }) => {
   );
 };
 
-// One UI × Liquid Glass 섹션 카드 (무거운 파란 바 대신 깔끔한 타이포 헤더 + 반투명 유리 표면)
-const Card = ({ title, subtitle, action, children, className = '' }) => (
-  <section className={`${GLASS_CARD} overflow-hidden flex flex-col ${className}`}>
-    {title && (
-      <div className="px-5 sm:px-6 pt-5 pb-3 flex items-center justify-between gap-3 shrink-0">
-        <div>
-          <h3 className="text-slate-900 font-bold text-[17px] tracking-tight flex items-center gap-2">
-            {title}
-          </h3>
-          {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-        </div>
-        {action && <div className="shrink-0">{action}</div>}
-      </div>
-    )}
-    <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-1 flex-1">{children}</div>
-  </section>
-);
-
-const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose }) => {
-  if (!player) return null;
+// One UI × Liquid Glass 섹션 카드
+const Card = ({ title, subtitle, action, children, className = '', darkMode = false }) => {
+  const theme = getTheme(darkMode);
   return (
-    <div className={`${GLASS_MODAL_BACKDROP} z-[80]`}>
-      <div className={`${GLASS_MODAL_SHEET} w-full max-w-sm p-6`}>
-        <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mb-4 sm:hidden" />
-        <h3 className="text-lg font-bold text-slate-900 mb-1 text-center">{player.name} 팀 이동</h3>
-        <p className="text-xs text-slate-500 text-center mb-5">이동할 팀을 선택해주세요</p>
+    <section className={`${theme.card} overflow-hidden flex flex-col ${className}`}>
+      {title && (
+        <div className="px-5 sm:px-6 pt-5 pb-3 flex items-center justify-between gap-3 shrink-0">
+          <div>
+            <h3 className={`${theme.textTitle} font-bold text-[17px] tracking-tight flex items-center gap-2`}>
+              {title}
+            </h3>
+            {subtitle && <p className={`text-xs ${theme.textSub} mt-0.5`}>{subtitle}</p>}
+          </div>
+          {action && <div className="shrink-0">{action}</div>}
+        </div>
+      )}
+      <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-1 flex-1">{children}</div>
+    </section>
+  );
+};
+
+// FC 스타일 홀로그램 리퀴드 글라스 선수 카드
+const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge }) => {
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 30, active: false });
+  const isStar = player.group === '스타즈';
+
+  const handleMove = (clientX, clientY, rect) => {
+    const x = (clientX - rect.left) / rect.width;
+    const y = (clientY - rect.top) / rect.height;
+    setTilt({
+      rx: (0.5 - y) * 14,
+      ry: (x - 0.5) * 16,
+      gx: x * 100,
+      gy: y * 100,
+      active: true
+    });
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <div
+        onMouseMove={e => handleMove(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())}
+        onMouseLeave={() => setTilt({ rx: 0, ry: 0, gx: 50, gy: 30, active: false })}
+        onTouchMove={e => {
+          if (e.touches[0]) handleMove(e.touches[0].clientX, e.touches[0].clientY, e.currentTarget.getBoundingClientRect());
+        }}
+        onTouchEnd={() => setTilt({ rx: 0, ry: 0, gx: 50, gy: 30, active: false })}
+        className="w-full max-w-[340px] rounded-[28px] p-5 text-white relative overflow-hidden border border-white/30 shadow-[0_20px_50px_rgba(15,23,42,0.35)] select-none transition-transform duration-150 ease-out"
+        style={{
+          background: isStar
+            ? 'linear-gradient(145deg, #0f172a 0%, #1e3a8a 48%, #312e81 100%)'
+            : 'linear-gradient(145deg, #0f172a 0%, #1e293b 50%, #115e59 100%)',
+          transform: `perspective(800px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
+        }}
+      >
+        {/* 홀로그램 리퀴드 광택 오버레이 */}
+        <div
+          className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+          style={{
+            opacity: tilt.active ? 0.85 : 0.45,
+            background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(147,197,253,0.45), rgba(196,181,253,0.18) 32%, transparent 65%)`
+          }}
+        />
+        <div className="relative z-10">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[10px] font-bold tracking-widest uppercase text-blue-200/80">
+              CHONGCHONG FC
+            </span>
+            <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+              isStar
+                ? 'bg-amber-400/20 text-amber-300 border-amber-300/40'
+                : 'bg-white/10 text-slate-200 border-white/20'
+            }`}>
+              {isStar ? '★ STARS' : (player.group || 'MEMBER')}
+            </span>
+          </div>
+
+          <div className="flex items-end justify-between mb-4">
+            <div>
+              <div className="text-5xl font-black leading-none tracking-tight tabular-nums">{dynamicLevel}</div>
+              <div className="text-[10px] font-bold text-sky-300 tracking-wider mt-1">AUTO OVR</div>
+            </div>
+            <div className="text-right">
+              {topBadge && (
+                <div className="inline-flex items-center gap-1 bg-white/10 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/15 mb-1">
+                  <span className="text-base">{topBadge.icon}</span>
+                  <span className="text-[11px] font-bold text-white">{topBadge.name}</span>
+                </div>
+              )}
+              <div className="text-2xl font-black tracking-tight">{player.name}</div>
+              <div className="text-[11px] text-slate-300">{player.gender} · 출석 {attendanceCount}회</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 pt-3 border-t border-white/15">
+            {[
+              ['BAL', player.balance],
+              ['PAS', player.passing],
+              ['DRI', player.dribble],
+              ['SHO', player.shooting],
+              ['TCH', player.touch],
+              ['STA', player.stamina],
+            ].map(([code, val]) => (
+              <div key={code} className="bg-white/10 backdrop-blur-md rounded-xl px-2.5 py-1.5 flex items-center justify-between border border-white/10">
+                <span className="text-[10px] font-bold text-sky-200">{code}</span>
+                <span className="text-sm font-black tabular-nums">{val}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-3 flex items-center justify-between text-[11px] text-slate-300/90 px-1">
+            <span>⚽ {totalGoals}골 · 👟 {totalAssists}도움</span>
+            <span>😇 매너 {player.manner_score ?? 100}</span>
+          </div>
+        </div>
+      </div>
+
+      <button
+        onClick={() => downloadPlayerCardImage({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge })}
+        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-all active:scale-95"
+      >
+        <Camera size={14} /> 내 FC 카드 PNG 저장
+      </button>
+    </div>
+  );
+};
+
+const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose, darkMode }) => {
+  if (!player) return null;
+  const theme = getTheme(darkMode);
+  return (
+    <div className={`${theme.modalBackdrop} z-[80]`}>
+      <div className={`${theme.modalSheet} w-full max-w-sm p-6`}>
+        <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mb-4 sm:hidden" />
+        <h3 className={`text-lg font-bold ${theme.textTitle} mb-1 text-center`}>{player.name} 팀 이동</h3>
+        <p className={`text-xs ${theme.textSub} text-center mb-5`}>이동할 팀을 선택해주세요</p>
         <div className="grid grid-cols-2 gap-2.5">
           {Array.from({ length: teamCount }).map((_, i) => {
             const tNo = i + 1;
@@ -376,8 +941,8 @@ const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose }) => {
                 disabled={isCurrent}
                 className={`py-3.5 px-3 rounded-2xl font-bold text-sm transition-all ${
                   isCurrent
-                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                    : 'bg-blue-500/10 text-blue-700 hover:bg-blue-500/20 active:scale-[0.98] border border-blue-200/70'
+                    ? darkMode ? 'bg-white/5 text-slate-500 cursor-not-allowed' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                    : 'bg-blue-500/15 text-blue-500 hover:bg-blue-500/25 active:scale-[0.98] border border-blue-500/25'
                 }`}
               >
                 {isCurrent ? `팀 ${tNo} (현재)` : `팀 ${tNo}로 이동`}
@@ -387,7 +952,9 @@ const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose }) => {
         </div>
         <button
           onClick={onClose}
-          className="mt-4 w-full bg-slate-100 hover:bg-slate-200/80 text-slate-700 py-3 rounded-2xl font-semibold text-sm transition-colors"
+          className={`mt-4 w-full py-3 rounded-2xl font-semibold text-sm transition-colors ${
+            darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-200' : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+          }`}
         >
           취소
         </button>
@@ -396,8 +963,9 @@ const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose }) => {
   );
 };
 
-const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, onClose }) => {
+const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, onClose, darkMode }) => {
   if (!player) return null;
+  const theme = getTheme(darkMode);
   const history = records
     .filter(r => r.player_id === player.id)
     .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -411,9 +979,20 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
   const levelDiff = dynamicLevel - baseLevel;
   const dday = player.group === '스타즈' ? getDday(player.expire_date) : null;
 
+  const earnedBadges = getPlayerBadges(player, records);
+  const topBadge =
+    earnedBadges.find(b => b.name === '해트트릭') ||
+    earnedBadges.find(b => b.name === '레전드') ||
+    earnedBadges[0];
+
   const trendData = useMemo(
     () => getHistoricalTrend(player, records, schedules, players),
     [player, records, schedules, players]
+  );
+
+  const { bestPartner, rival } = useMemo(
+    () => getPlayerChemistryAndRival(player, players, records, schedules),
+    [player, players, records, schedules]
   );
 
   const chartData = [
@@ -426,83 +1005,117 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
   ];
 
   return (
-    <div className={`${GLASS_MODAL_BACKDROP} z-[80]`}>
-      <div className={`${GLASS_MODAL_SHEET} w-full max-w-3xl max-h-[90vh]`}>
-        <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-        <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center bg-white/60">
+    <div className={`${theme.modalBackdrop} z-[80]`}>
+      <div className={`${theme.modalSheet} w-full max-w-3xl max-h-[92vh]`}>
+        <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+        <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-              <PlayerName player={player} hideBadge={true} />
+            <h2 className={`text-lg sm:text-xl font-bold ${theme.textTitle}`}>
+              <PlayerName player={player} hideBadge={true} darkMode={darkMode} />
             </h2>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
               {player.gender} · {player.group || '일반'}
             </span>
           </div>
-          <button
-            onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200/80 flex items-center justify-center text-slate-600 transition-colors"
-          >
+          <button onClick={onClose} className={theme.closeBtn}>
             <X size={18} />
           </button>
         </div>
 
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6">
-          {/* 상단 요약 스트립 */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className={`${GLASS_SUBCARD} p-3.5 text-center`}>
-              <p className="text-[11px] font-semibold text-slate-500">자동 레벨</p>
-              <p className="text-2xl font-black text-blue-600 tabular-nums mt-0.5">
-                {dynamicLevel}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                기본 {baseLevel}
-                {Math.abs(levelDiff) >= 0.01 && (
-                  <span className={`ml-1 font-bold ${levelDiff > 0 ? 'text-rose-500' : 'text-blue-500'}`}>
-                    {levelDiff > 0 ? '▲' : '▼'}{Math.abs(levelDiff).toFixed(2)}
-                  </span>
+          {/* FC 스타일 홀로그램 카드 + 케미/라이벌 */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+            <HologramPlayerCard
+              player={player}
+              dynamicLevel={dynamicLevel}
+              totalGoals={totalGoals}
+              totalAssists={totalAssists}
+              attendanceCount={attendanceCount}
+              topBadge={topBadge}
+            />
+
+            <div className="space-y-3">
+              {/* 핵심 지표 4칸 */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className={`${theme.subcard} p-3.5 text-center`}>
+                  <p className={`text-[11px] font-semibold ${theme.textSub}`}>자동 레벨</p>
+                  <p className="text-2xl font-black text-blue-500 tabular-nums mt-0.5">{dynamicLevel}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    기본 {baseLevel}
+                    {Math.abs(levelDiff) >= 0.01 && (
+                      <span className={`ml-1 font-bold ${levelDiff > 0 ? 'text-rose-500' : 'text-blue-400'}`}>
+                        {levelDiff > 0 ? '▲' : '▼'}{Math.abs(levelDiff).toFixed(2)}
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className={`${theme.subcard} p-3.5 text-center`}>
+                  <p className={`text-[11px] font-semibold ${theme.textSub}`}>출석률</p>
+                  <p className={`text-2xl font-black ${theme.textTitle} tabular-nums mt-0.5`}>
+                    {attendanceRate}<span className="text-sm font-bold text-slate-400">%</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">총 {attendanceCount}경기 출전</p>
+                </div>
+              </div>
+
+              {/* 환상의 콤비 */}
+              <div className={`${theme.subcard} p-4`}>
+                <p className="text-xs font-bold text-blue-500 flex items-center gap-1.5 mb-1.5">
+                  <Sparkles size={14} /> 환상의 콤비
+                </p>
+                {bestPartner ? (
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className={`font-extrabold text-base ${theme.textTitle}`}>{bestPartner.player.name}</p>
+                      <p className={`text-xs ${theme.textSub}`}>
+                        같은 팀 {bestPartner.sharedGames}경기 · 합작 {bestPartner.combinedPoints}공포
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold bg-blue-500/15 text-blue-500 px-2.5 py-1 rounded-full tabular-nums">
+                      경기당 {bestPartner.avgPoints}
+                    </span>
+                  </div>
+                ) : (
+                  <p className={`text-xs ${theme.textSub}`}>팀 배정 경기 데이터가 쌓이면 자동 분석됩니다.</p>
                 )}
-              </p>
-            </div>
-            <div className={`${GLASS_SUBCARD} p-3.5 text-center`}>
-              <p className="text-[11px] font-semibold text-slate-500">출석</p>
-              <p className="text-2xl font-black text-slate-900 tabular-nums mt-0.5">
-                {attendanceCount}<span className="text-sm font-bold text-slate-500">회</span>
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">출석률 {attendanceRate}%</p>
-            </div>
-            <div className={`${GLASS_SUBCARD} p-3.5 text-center`}>
-              <p className="text-[11px] font-semibold text-slate-500">공격 포인트</p>
-              <p className="text-2xl font-black text-slate-900 tabular-nums mt-0.5">
-                {totalGoals + totalAssists}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">{totalGoals}골 · {totalAssists}도움</p>
-            </div>
-            <div className={`${GLASS_SUBCARD} p-3.5 text-center`}>
-              <p className="text-[11px] font-semibold text-slate-500">매너 점수</p>
-              <p className="text-2xl font-black text-emerald-600 tabular-nums mt-0.5">
-                {player.manner_score ?? 100}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {(player.yellow_cards || 0) > 0 ? `경고 ${player.yellow_cards}장` : '클린 플레이'}
-              </p>
+              </div>
+
+              {/* 내 라이벌 */}
+              <div className={`${theme.subcard} p-4`}>
+                <p className="text-xs font-bold text-rose-500 flex items-center gap-1.5 mb-1.5">
+                  <Flame size={14} /> 레벨 라이벌
+                </p>
+                {rival ? (
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className={`font-extrabold text-base ${theme.textTitle}`}>{rival.player.name}</p>
+                      <p className={`text-xs ${theme.textSub}`}>자동 Lv.{rival.level}</p>
+                    </div>
+                    <span className="text-xs font-bold bg-rose-500/15 text-rose-500 px-2.5 py-1 rounded-full tabular-nums">
+                      격차 ±{rival.diff}
+                    </span>
+                  </div>
+                ) : (
+                  <p className={`text-xs ${theme.textSub}`}>비교할 선수가 아직 없습니다.</p>
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-col md:flex-row gap-6">
+          <div className="flex flex-col md:flex-row gap-5">
             <div className="flex-1 flex flex-col gap-4">
               {/* 업적 도감 */}
               {(() => {
-                const earnedBadges = getPlayerBadges(player, records);
                 const earnedIds = earnedBadges.map(b => b.id);
                 const unearnedBadges = BADGE_DEFINITIONS.filter(
                   b => !earnedIds.includes(b.id) && b.id !== 'warning' && b.id !== 'newbie'
                 );
 
                 return (
-                  <div className={`${GLASS_SUBCARD} p-4`}>
-                    <p className="text-xs font-bold text-slate-600 mb-2.5 flex items-center justify-between">
+                  <div className={`${theme.subcard} p-4`}>
+                    <p className={`text-xs font-bold ${theme.textSub} mb-2.5 flex items-center justify-between`}>
                       <span>🎖️ 획득한 업적</span>
-                      <span className="text-[11px] font-medium text-blue-600">터치해 조건 확인</span>
+                      <span className="text-[11px] font-medium text-blue-500">터치해 조건 확인</span>
                     </p>
                     <div className="flex flex-wrap gap-1.5 mb-4">
                       {earnedBadges.length > 0 ? (
@@ -510,10 +1123,14 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
                           <button
                             key={b.name}
                             onClick={() => alert(`[${b.icon} ${b.name}]\n\n✨ 획득 조건:\n${b.desc}`)}
-                            className="flex items-center gap-1 bg-white border border-slate-200/80 px-2.5 py-1 rounded-full shadow-sm hover:bg-blue-50/70 transition-colors"
+                            className={`flex items-center gap-1 px-2.5 py-1 rounded-full shadow-sm border transition-colors ${
+                              darkMode
+                                ? 'bg-slate-900/80 border-white/15 hover:bg-white/10'
+                                : 'bg-white border-slate-200/80 hover:bg-blue-50/70'
+                            }`}
                           >
                             <span className="text-sm">{b.icon}</span>
-                            <span className="text-xs font-semibold text-slate-700">{b.name}</span>
+                            <span className={`text-xs font-semibold ${theme.textTitle}`}>{b.name}</span>
                           </button>
                         ))
                       ) : (
@@ -527,10 +1144,12 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
                         <button
                           key={b.name}
                           onClick={() => alert(`[🔒 미획득 업적]\n\n${b.icon} ${b.name} 뱃지를 얻으려면?\n👉 ${b.desc}`)}
-                          className="flex items-center gap-1 bg-slate-200/60 px-2.5 py-1 rounded-full opacity-60 hover:opacity-100 transition-opacity"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-full opacity-60 hover:opacity-100 transition-opacity ${
+                            darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-200/60 text-slate-600'
+                          }`}
                         >
                           <span className="text-sm grayscale">{b.icon}</span>
-                          <span className="text-xs font-medium text-slate-600">{b.name}</span>
+                          <span className="text-xs font-medium">{b.name}</span>
                         </button>
                       ))}
                     </div>
@@ -539,41 +1158,41 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
               })()}
 
               {/* 능력치 레이더 */}
-              <div className={`${GLASS_SUBCARD} p-4`}>
-                <p className="text-xs font-bold text-slate-600 mb-1">능력치 육각형</p>
+              <div className={`${theme.subcard} p-4`}>
+                <p className={`text-xs font-bold ${theme.textSub} mb-1`}>능력치 육각형</p>
                 <div className="w-full h-56 relative">
                   <ResponsiveContainer width="100%" height="100%">
                     <RadarChart cx="50%" cy="50%" outerRadius="78%" data={chartData}>
-                      <PolarGrid stroke="#cbd5e1" />
-                      <PolarAngleAxis dataKey="subject" tick={{ fontSize: 12, fill: '#475569', fontWeight: 600 }} />
+                      <PolarGrid stroke={darkMode ? '#334155' : '#cbd5e1'} />
+                      <PolarAngleAxis dataKey="subject" tick={{ fontSize: 12, fill: darkMode ? '#cbd5e1' : '#475569', fontWeight: 600 }} />
                       <PolarRadiusAxis angle={30} domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]} tick={false} axisLine={false} />
-                      <Radar name={player.name} dataKey="A" stroke="#2563EB" fill="#3B82F6" fillOpacity={0.35} strokeWidth={2.5} />
+                      <Radar name={player.name} dataKey="A" stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.35} strokeWidth={2.5} />
                     </RadarChart>
                   </ResponsiveContainer>
                 </div>
               </div>
 
               {player.group === '스타즈' && (
-                <div className="bg-blue-50/75 border border-blue-200/70 p-4 rounded-2xl text-sm space-y-1 text-slate-700">
-                  <p className="font-bold text-blue-800 text-xs mb-1.5">⭐ 스타즈 멤버십</p>
-                  <p><span className="text-slate-500">유형:</span> <b>{player.stars_type}</b></p>
-                  <p><span className="text-slate-500">가입일:</span> {player.payment_date || '미등록'}</p>
+                <div className="bg-blue-500/10 border border-blue-500/25 p-4 rounded-2xl text-sm space-y-1">
+                  <p className="font-bold text-blue-500 text-xs mb-1.5">⭐ 스타즈 멤버십</p>
+                  <p><span className={theme.textSub}>유형:</span> <b>{player.stars_type}</b></p>
+                  <p><span className={theme.textSub}>가입일:</span> {player.payment_date || '미등록'}</p>
                   <p className="flex items-center gap-1">
-                    <span className="text-slate-500">만료일:</span> {player.expire_date || '미등록'}
+                    <span className={theme.textSub}>만료일:</span> {player.expire_date || '미등록'}
                     <DdayBadge dday={dday} />
                   </p>
                 </div>
               )}
               {player.group === '게스트' && player.stars_type && (
-                <div className="bg-emerald-50/75 border border-emerald-200/70 p-4 rounded-2xl text-sm text-emerald-900">
+                <div className="bg-emerald-500/10 border border-emerald-500/25 p-4 rounded-2xl text-sm text-emerald-500">
                   <b>초대자:</b> {player.stars_type}
                 </div>
               )}
             </div>
 
             <div className="flex-1 flex flex-col gap-4">
-              <div className={`${GLASS_SUBCARD} p-4`}>
-                <h3 className="font-bold text-sm text-slate-700 mb-3">최근 경기 기록</h3>
+              <div className={`${theme.subcard} p-4`}>
+                <h3 className={`font-bold text-sm ${theme.textTitle} mb-3`}>최근 경기 기록</h3>
                 <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                   {history.length === 0 ? (
                     <p className="text-slate-400 text-sm text-center py-6">기록이 없습니다.</p>
@@ -581,13 +1200,15 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
                     history.map(h => (
                       <div
                         key={h.id}
-                        className="bg-white/90 px-3.5 py-2.5 rounded-xl border border-slate-200/60 flex justify-between items-center text-xs sm:text-sm"
+                        className={`px-3.5 py-2.5 rounded-xl border flex justify-between items-center text-xs sm:text-sm ${
+                          darkMode ? 'bg-slate-900/70 border-white/10' : 'bg-white/90 border-slate-200/60'
+                        }`}
                       >
-                        <span className="font-semibold text-slate-700 tabular-nums">{h.date}</span>
-                        <span className="text-slate-500">팀{h.team}</span>
-                        <span className="font-bold text-blue-600">{h.goals}골</span>
-                        <span className="font-bold text-emerald-600">{h.assists}어시</span>
-                        <span className={`font-semibold ${h.performance_rating ? 'text-amber-600' : 'text-slate-300'}`}>
+                        <span className={`font-semibold ${theme.textTitle} tabular-nums`}>{h.date}</span>
+                        <span className={theme.textSub}>팀{h.team}</span>
+                        <span className="font-bold text-blue-500">{h.goals}골</span>
+                        <span className="font-bold text-emerald-500">{h.assists}어시</span>
+                        <span className={`font-semibold ${h.performance_rating ? 'text-amber-500' : 'text-slate-400'}`}>
                           {h.performance_rating ? `⭐${h.performance_rating}` : '미평가'}
                         </span>
                       </div>
@@ -596,31 +1217,31 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
                 </div>
               </div>
 
-              <div className={`${GLASS_SUBCARD} p-4 flex-1 flex flex-col`}>
-                <h3 className="font-bold text-sm text-slate-700 mb-3">📈 레벨 변화 추이 (최근 15경기)</h3>
-                <div className="w-full h-48 bg-white/80 rounded-xl p-2 border border-slate-200/60">
+              <div className={`${theme.subcard} p-4 flex-1 flex flex-col`}>
+                <h3 className={`font-bold text-sm ${theme.textTitle} mb-3`}>📈 레벨 변화 추이 (최근 15경기)</h3>
+                <div className={`w-full h-48 rounded-xl p-2 border ${darkMode ? 'bg-slate-900/70 border-white/10' : 'bg-white/80 border-slate-200/60'}`}>
                   {trendData.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={trendData}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b' }} tickMargin={5} axisLine={false} tickLine={false} />
-                        <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#64748b' }} width={28} axisLine={false} tickLine={false} />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={darkMode ? '#334155' : '#e2e8f0'} />
+                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#94a3b8' }} tickMargin={5} axisLine={false} tickLine={false} />
+                        <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#94a3b8' }} width={28} axisLine={false} tickLine={false} />
                         <Tooltip
                           contentStyle={{
                             borderRadius: '14px',
                             fontSize: '12px',
                             padding: '8px 12px',
-                            border: '1px solid rgba(255,255,255,0.8)',
-                            backgroundColor: 'rgba(255,255,255,0.92)',
-                            boxShadow: '0 8px 24px rgba(15,23,42,0.1)'
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            backgroundColor: darkMode ? 'rgba(15,23,42,0.95)' : 'rgba(255,255,255,0.95)',
+                            color: darkMode ? '#f8fafc' : '#0f172a'
                           }}
                         />
                         <Line
                           type="monotone"
                           dataKey="level"
-                          stroke="#2563eb"
+                          stroke="#3b82f6"
                           strokeWidth={3}
-                          dot={{ r: 3.5, fill: '#2563eb', strokeWidth: 2, stroke: '#fff' }}
+                          dot={{ r: 3.5, fill: '#3b82f6', strokeWidth: 2, stroke: '#fff' }}
                           activeDot={{ r: 5 }}
                         />
                       </LineChart>
@@ -644,6 +1265,23 @@ export default function FutsalCloudApp() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(false);
 
+  // 다크 리퀴드 글라스 모드
+  const [darkMode, setDarkMode] = useState(false);
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('chong2_dark_mode');
+      if (saved === 'true') setDarkMode(true);
+    }
+  }, []);
+  const toggleDarkMode = () => {
+    setDarkMode(prev => {
+      const next = !prev;
+      if (typeof window !== 'undefined') localStorage.setItem('chong2_dark_mode', String(next));
+      return next;
+    });
+  };
+  const theme = getTheme(darkMode);
+
   const [players, setPlayers] = useState([]);
   const [records, setRecords] = useState([]);
   const [schedules, setSchedules] = useState([]);
@@ -666,14 +1304,68 @@ export default function FutsalCloudApp() {
   const [showPartyListModal, setShowPartyListModal] = useState(false);
   const [teamCount, setTeamCount] = useState(2);
 
-  // UI 편의 검색/필터 상태 (순수 클라이언트 필터)
+  // UI 편의 검색/필터 상태
   const [playerSearch, setPlayerSearch] = useState('');
   const [voteSearch, setVoteSearch] = useState('');
   const [rankingGenderFilter, setRankingGenderFilter] = useState('all');
 
-  // --- 전광판 및 타이머 상태 ---
+  // 참가비 입금 확인 · 지각 체크 (날짜별 로컬 캐시 + DB 선택 동기화)
+  const [checkStatusMap, setCheckStatusMap] = useState({});
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(`chong2_check_${selectedDate}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      // DB에 is_paid / is_late 컬럼이 있으면 병합
+      const dayRecords = records.filter(r => r.date === selectedDate);
+      const merged = { ...parsed };
+      dayRecords.forEach(r => {
+        if (typeof r.is_paid === 'boolean' || typeof r.is_late === 'boolean') {
+          merged[r.player_id] = {
+            paid: typeof r.is_paid === 'boolean' ? r.is_paid : (merged[r.player_id]?.paid || false),
+            late: typeof r.is_late === 'boolean' ? r.is_late : (merged[r.player_id]?.late || false),
+          };
+        }
+      });
+      setCheckStatusMap(merged);
+    } catch {
+      setCheckStatusMap({});
+    }
+  }, [selectedDate, records]);
+
+  const toggleCheckStatus = async (pid, field) => {
+    const current = checkStatusMap[pid] || { paid: false, late: false };
+    const updated = { ...current, [field]: !current[field] };
+    const nextMap = { ...checkStatusMap, [pid]: updated };
+    setCheckStatusMap(nextMap);
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`chong2_check_${selectedDate}`, JSON.stringify(nextMap));
+    }
+
+    // Supabase에 is_paid / is_late 컬럼이 있는 경우 자동 동기화 (없어도 오류 무시)
+    const dbField = field === 'paid' ? 'is_paid' : 'is_late';
+    try {
+      await supabase
+        .from('match_records')
+        .update({ [dbField]: updated[field] })
+        .eq('date', selectedDate)
+        .eq('player_id', pid);
+    } catch {
+      // optional columns
+    }
+  };
+
+  // --- 전광판 및 타이머 상태 + 실시간 득점자 연동 ---
   const [scoreTeam1, setScoreTeam1] = useState(0);
   const [scoreTeam2, setScoreTeam2] = useState(0);
+  const [liveTeamA, setLiveTeamA] = useState(1);
+  const [liveTeamB, setLiveTeamB] = useState(2);
+  const [linkLiveToDB, setLinkLiveToDB] = useState(true);
+  const [liveGoalModal, setLiveGoalModal] = useState({ open: false, slot: 1, teamNo: 1 });
+  const [liveScorerId, setLiveScorerId] = useState('');
+  const [liveAssisterId, setLiveAssisterId] = useState('');
+  const [liveGoalEvents, setLiveGoalEvents] = useState([]);
   const [timerSeconds, setTimerSeconds] = useState(900); // 15분
   const [isTimerRunning, setIsTimerRunning] = useState(false);
 
@@ -1052,6 +1744,8 @@ export default function FutsalCloudApp() {
     () => Object.values(playerStats).filter(p => p.group !== '게스트'),
     [playerStats]
   );
+
+  const clubTopCombos = useMemo(() => getClubTopCombos(players, records), [players, records]);
 
   const previousGameMVPs = useMemo(() => {
     const completedMatches = schedules
@@ -1734,6 +2428,113 @@ export default function FutsalCloudApp() {
     setShowMvpModal(true);
   };
 
+  const handleDownloadLineupImage = () => {
+    const maxTeamInDB = records
+      .filter(r => r.date === selectedDate)
+      .reduce((max, r) => Math.max(max, r.team || 0), 0);
+    const displayCount = Math.max(Number(teamCount) || 2, maxTeamInDB, 2);
+
+    const teamsData = Array.from({ length: displayCount }).map((_, i) => {
+      const teamNo = i + 1;
+      const members = records
+        .filter(r => r.date === selectedDate && r.team === teamNo)
+        .map(r => {
+          const p = players.find(pl => pl.id === r.player_id);
+          if (!p) return null;
+          return {
+            name: p.name,
+            gender: p.gender,
+            group: p.group,
+            level: calculateDynamicLevel(p, records, schedules, players)
+          };
+        })
+        .filter(Boolean);
+      const avg = members.length
+        ? (members.reduce((acc, cur) => acc + cur.level, 0) / members.length).toFixed(2)
+        : '0.00';
+      return { teamNo, members, avg };
+    });
+
+    if (teamsData.every(t => t.members.length === 0)) {
+      return alert('팀 배정 완료 후 라인업 이미지를 저장할 수 있습니다.');
+    }
+
+    downloadLineupCardImage({
+      date: selectedDate,
+      location: matchLocation.trim() || '구장 미정',
+      teamsData
+    });
+  };
+
+  // 전광판 '+' 클릭 → 실시간 득점/어시스트 기록 연동
+  const handleLiveScorePlus = (slot) => {
+    const teamNo = slot === 1 ? liveTeamA : liveTeamB;
+    const teamMembers = records.filter(r => r.date === selectedDate && Number(r.team) === Number(teamNo));
+
+    if (isAdmin && linkLiveToDB && teamMembers.length > 0) {
+      setLiveScorerId('');
+      setLiveAssisterId('');
+      setLiveGoalModal({ open: true, slot, teamNo });
+    } else {
+      if (slot === 1) setScoreTeam1(prev => prev + 1);
+      else setScoreTeam2(prev => prev + 1);
+    }
+  };
+
+  const handleConfirmLiveGoal = async (scoreOnly = false) => {
+    const { slot, teamNo } = liveGoalModal;
+    if (slot === 1) setScoreTeam1(prev => prev + 1);
+    else setScoreTeam2(prev => prev + 1);
+
+    if (!scoreOnly && liveScorerId) {
+      const scorerRec = records.find(r => r.date === selectedDate && String(r.player_id) === String(liveScorerId));
+      const assisterRec = liveAssisterId
+        ? records.find(r => r.date === selectedDate && String(r.player_id) === String(liveAssisterId))
+        : null;
+
+      const ops = [];
+      if (scorerRec) {
+        ops.push(
+          supabase
+            .from('match_records')
+            .update({ goals: Number(scorerRec.goals || 0) + 1 })
+            .eq('date', selectedDate)
+            .eq('player_id', scorerRec.player_id)
+        );
+      }
+      if (assisterRec && String(assisterRec.player_id) !== String(liveScorerId)) {
+        ops.push(
+          supabase
+            .from('match_records')
+            .update({ assists: Number(assisterRec.assists || 0) + 1 })
+            .eq('date', selectedDate)
+            .eq('player_id', assisterRec.player_id)
+        );
+      }
+      if (ops.length > 0) {
+        await Promise.all(ops);
+        fetchData();
+      }
+
+      const scorerName = players.find(p => String(p.id) === String(liveScorerId))?.name || '선수';
+      const assisterName = liveAssisterId
+        ? players.find(p => String(p.id) === String(liveAssisterId))?.name
+        : null;
+      setLiveGoalEvents(prev => [
+        {
+          id: Date.now(),
+          time: formatTime(timerSeconds),
+          teamNo,
+          scorerName,
+          assisterName
+        },
+        ...prev
+      ]);
+    }
+
+    setLiveGoalModal({ open: false, slot: 1, teamNo: 1 });
+  };
+
   const updateStat = async (pid, field, value) => {
     if (value < 0) return;
     const { error } = await supabase
@@ -1829,10 +2630,10 @@ export default function FutsalCloudApp() {
   };
 
   const SortIcon = ({ colKey }) => {
-    if (sortConfig.key !== colKey) return <span className="text-slate-300 ml-1">↕</span>;
+    if (sortConfig.key !== colKey) return <span className="text-slate-400 ml-1">↕</span>;
     return sortConfig.direction === 'asc'
-      ? <ChevronUp size={14} className="ml-0.5 inline text-blue-600" />
-      : <ChevronDown size={14} className="ml-0.5 inline text-blue-600" />;
+      ? <ChevronUp size={14} className="ml-0.5 inline text-blue-500" />
+      : <ChevronDown size={14} className="ml-0.5 inline text-blue-500" />;
   };
 
   const rankingLists = useMemo(() => {
@@ -1848,19 +2649,19 @@ export default function FutsalCloudApp() {
   }, [playerStats]);
 
   const RankingTable = ({ title, data, type }) => (
-    <Card title={title} className="h-full">
+    <Card title={title} className="h-full" darkMode={darkMode}>
       <div className="space-y-1.5">
         {data.slice(0, 10).map((p, i) => (
           <div
             key={p.id || i}
             className={`flex items-center justify-between px-3.5 py-2.5 rounded-2xl transition-colors ${
               i === 0
-                ? 'bg-amber-50/80 border border-amber-200/70'
+                ? darkMode ? 'bg-amber-500/15 border border-amber-400/30' : 'bg-amber-50/80 border border-amber-200/70'
                 : i === 1
-                  ? 'bg-slate-100/80 border border-slate-200/60'
+                  ? darkMode ? 'bg-white/10 border border-white/15' : 'bg-slate-100/80 border border-slate-200/60'
                   : i === 2
-                    ? 'bg-orange-50/60 border border-orange-200/50'
-                    : 'bg-white/60 hover:bg-slate-50/90 border border-transparent'
+                    ? darkMode ? 'bg-orange-500/10 border border-orange-400/25' : 'bg-orange-50/60 border border-orange-200/50'
+                    : darkMode ? 'bg-white/5 hover:bg-white/10 border border-transparent' : 'bg-white/60 hover:bg-slate-50/90 border border-transparent'
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
@@ -1872,13 +2673,13 @@ export default function FutsalCloudApp() {
                       ? 'bg-slate-300 text-slate-800'
                       : i === 2
                         ? 'bg-amber-700/80 text-white'
-                        : 'text-slate-400 bg-slate-100'
+                        : darkMode ? 'text-slate-400 bg-white/10' : 'text-slate-400 bg-slate-100'
                 }`}
               >
                 {i + 1}
               </span>
               <div className="truncate flex items-center gap-1">
-                <PlayerName player={p} hideBadge={true} />
+                <PlayerName player={p} hideBadge={true} darkMode={darkMode} />
                 {i < 3 && (
                   <Crown
                     size={14}
@@ -1893,7 +2694,7 @@ export default function FutsalCloudApp() {
                 )}
               </div>
             </div>
-            <span className="font-bold text-sm text-blue-600 tabular-nums shrink-0 ml-2">
+            <span className="font-bold text-sm text-blue-500 tabular-nums shrink-0 ml-2">
               {type === 'goals' ? `${p.goals}골` : type === 'assists' ? `${p.assists}어시` : `${p.attendance}회`}
             </span>
           </div>
@@ -1918,14 +2719,39 @@ export default function FutsalCloudApp() {
 
   const isGlobalVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
 
+  const maxTeamsToday = Math.max(
+    Number(teamCount) || 2,
+    records.filter(r => r.date === selectedDate).reduce((max, r) => Math.max(max, r.team || 0), 0),
+    2
+  );
+
+  // 운영진 투표 관리 상단 입금/지각 요약
+  const attendanceFeeSummary = useMemo(() => {
+    const attendedPlayers = players.filter(p => tempAttendance.includes(p.id));
+    const feeTargets = attendedPlayers.filter(p => p.group !== '스타즈');
+    const paidCount = feeTargets.filter(p => checkStatusMap[p.id]?.paid).length;
+    const lateCount = attendedPlayers.filter(p => checkStatusMap[p.id]?.late).length;
+    return { total: attendedPlayers.length, feeTargets: feeTargets.length, paidCount, lateCount };
+  }, [players, tempAttendance, checkStatusMap]);
+
   return (
     <div
-      className="min-h-screen font-sans text-slate-800 relative pb-28 md:pb-16 selection:bg-blue-500/20"
-      style={{
-        backgroundColor: '#EFF3F9',
-        backgroundImage:
-          'radial-gradient(circle at 12% 0%, rgba(147, 197, 253, 0.35), transparent 42%), radial-gradient(circle at 88% 8%, rgba(196, 181, 253, 0.28), transparent 40%), radial-gradient(circle at 50% 100%, rgba(167, 243, 208, 0.22), transparent 45%)'
-      }}
+      className={`min-h-screen font-sans relative pb-28 md:pb-16 transition-colors duration-300 selection:bg-blue-500/20 ${
+        darkMode ? 'text-slate-100' : 'text-slate-800'
+      }`}
+      style={
+        darkMode
+          ? {
+              backgroundColor: '#070B14',
+              backgroundImage:
+                'radial-gradient(circle at 15% 0%, rgba(37, 99, 235, 0.25), transparent 42%), radial-gradient(circle at 88% 10%, rgba(124, 58, 237, 0.22), transparent 40%), radial-gradient(circle at 50% 100%, rgba(16, 185, 129, 0.14), transparent 45%)'
+            }
+          : {
+              backgroundColor: '#EFF3F9',
+              backgroundImage:
+                'radial-gradient(circle at 12% 0%, rgba(147, 197, 253, 0.35), transparent 42%), radial-gradient(circle at 88% 8%, rgba(196, 181, 253, 0.28), transparent 40%), radial-gradient(circle at 50% 100%, rgba(167, 243, 208, 0.22), transparent 45%)'
+            }
+      }
     >
       {/* 플로팅 Liquid Glass 투표 CTA (비운영진) */}
       {!isAdmin && (
@@ -1950,7 +2776,13 @@ export default function FutsalCloudApp() {
       )}
 
       {/* 데스크톱 플로팅 소셜 필 */}
-      <div className="hidden xl:flex flex-col gap-2.5 fixed right-7 top-1/2 -translate-y-1/2 z-30 bg-white/65 backdrop-blur-2xl border border-white/80 p-2 rounded-full shadow-[0_8px_28px_rgba(15,23,42,0.08)]">
+      <div
+        className={`hidden xl:flex flex-col gap-2.5 fixed right-7 top-1/2 -translate-y-1/2 z-30 backdrop-blur-2xl border p-2 rounded-full ${
+          darkMode
+            ? 'bg-slate-900/70 border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.4)]'
+            : 'bg-white/65 border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.08)]'
+        }`}
+      >
         {socialLinks.instagram && (
           <a
             href={socialLinks.instagram}
@@ -1987,28 +2819,31 @@ export default function FutsalCloudApp() {
       </div>
 
       {/* 상단 Liquid Glass 헤더 */}
-      <header className="sticky top-0 z-40 bg-white/65 backdrop-blur-2xl border-b border-white/75 shadow-[0_4px_24px_rgba(15,23,42,0.04)]">
+      <header
+        className={`sticky top-0 z-40 backdrop-blur-2xl border-b transition-colors ${
+          darkMode
+            ? 'bg-slate-950/70 border-white/10 shadow-[0_4px_24px_rgba(0,0,0,0.35)]'
+            : 'bg-white/65 border-white/75 shadow-[0_4px_24px_rgba(15,23,42,0.04)]'
+        }`}
+      >
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex justify-between items-center gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className="flex items-center gap-2.5 group"
-            >
+            <button onClick={() => setActiveTab('dashboard')} className="flex items-center gap-2.5 group">
               <span className="w-9 h-9 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-[0_6px_16px_rgba(37,99,235,0.3)] group-hover:scale-105 transition-transform">
                 <Activity size={18} />
               </span>
-              <span className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
+              <span className={`text-lg font-extrabold tracking-tight whitespace-nowrap ${theme.textTitle}`}>
                 총총 FC
               </span>
             </button>
 
-            <div className="hidden sm:flex items-center gap-1.5 pl-3 border-l border-slate-200/80">
+            <div className={`hidden sm:flex items-center gap-1.5 pl-3 border-l ${theme.divider}`}>
               {socialLinks.instagram && (
                 <a
                   href={socialLinks.instagram}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-8 h-8 rounded-full hover:bg-slate-200/60 flex items-center justify-center text-slate-500 hover:text-pink-600 transition-colors"
+                  className="w-8 h-8 rounded-full hover:bg-slate-500/15 flex items-center justify-center text-slate-400 hover:text-pink-500 transition-colors"
                 >
                   <Instagram size={16} />
                 </a>
@@ -2018,7 +2853,7 @@ export default function FutsalCloudApp() {
                   href={socialLinks.youtube}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-8 h-8 rounded-full hover:bg-slate-200/60 flex items-center justify-center text-slate-500 hover:text-red-600 transition-colors"
+                  className="w-8 h-8 rounded-full hover:bg-slate-500/15 flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"
                 >
                   <Youtube size={16} />
                 </a>
@@ -2028,7 +2863,7 @@ export default function FutsalCloudApp() {
                   href={socialLinks.kakao}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-8 h-8 rounded-full hover:bg-slate-200/60 flex items-center justify-center text-slate-500 hover:text-amber-600 transition-colors"
+                  className="w-8 h-8 rounded-full hover:bg-slate-500/15 flex items-center justify-center text-slate-400 hover:text-amber-500 transition-colors"
                 >
                   <MessageCircle size={16} />
                 </a>
@@ -2037,10 +2872,22 @@ export default function FutsalCloudApp() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={toggleDarkMode}
+              className={`w-9 h-9 rounded-full border flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0 ${
+                darkMode
+                  ? 'bg-slate-800/80 border-white/15 text-amber-300 hover:bg-slate-800'
+                  : 'bg-white/80 border-slate-200/70 text-slate-600 hover:bg-white'
+              }`}
+              title={darkMode ? '라이트 모드로 전환' : '다크 리퀴드 글라스 모드로 전환'}
+            >
+              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
             {isAdmin ? (
               <button
                 onClick={handleLogout}
-                className="flex items-center gap-1.5 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap"
               >
                 <LogOut size={14} />
                 <span className="hidden sm:inline">운영진 </span>로그아웃
@@ -2048,7 +2895,11 @@ export default function FutsalCloudApp() {
             ) : (
               <button
                 onClick={() => setShowLoginModal(true)}
-                className="flex items-center gap-1.5 bg-slate-900/[0.06] hover:bg-slate-900/[0.11] text-slate-700 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap"
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-white/10 hover:bg-white/15 text-slate-100'
+                    : 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700'
+                }`}
               >
                 <LogIn size={14} />
                 <span className="hidden sm:inline">운영진 </span>로그인
@@ -2056,10 +2907,14 @@ export default function FutsalCloudApp() {
             )}
             <button
               onClick={fetchData}
-              className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-slate-200/70 text-slate-600 flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0"
+              className={`w-9 h-9 rounded-full border flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0 ${
+                darkMode
+                  ? 'bg-slate-800/80 border-white/15 text-slate-200 hover:bg-slate-800'
+                  : 'bg-white/80 border-slate-200/70 text-slate-600 hover:bg-white'
+              }`}
               title="새로고침"
             >
-              <RefreshCw size={16} className={loading ? 'animate-spin text-blue-600' : ''} />
+              <RefreshCw size={16} className={loading ? 'animate-spin text-blue-500' : ''} />
             </button>
           </div>
         </div>
@@ -2067,7 +2922,13 @@ export default function FutsalCloudApp() {
 
       {/* 데스크톱 플로팅 세그먼트 네비게이션 */}
       <div className="hidden md:flex justify-center sticky top-[72px] z-30 px-4 pt-3 pb-1 pointer-events-none">
-        <nav className="pointer-events-auto inline-flex items-center gap-1 bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/[0.03] rounded-full p-1.5">
+        <nav
+          className={`pointer-events-auto inline-flex items-center gap-1 backdrop-blur-2xl border rounded-full p-1.5 ${
+            darkMode
+              ? 'bg-slate-900/80 border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.45)]'
+              : 'bg-white/75 border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/5'
+          }`}
+        >
           {navTabs.map(tab => {
             const active = activeTab === tab.id;
             return (
@@ -2076,8 +2937,8 @@ export default function FutsalCloudApp() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition-all whitespace-nowrap ${
                   active
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.05]'
+                    ? darkMode ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-900 text-white shadow-sm'
+                    : darkMode ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/5'
                 }`}
               >
                 <tab.icon size={15} />
@@ -2089,7 +2950,13 @@ export default function FutsalCloudApp() {
       </div>
 
       {/* 모바일 One UI × Liquid Glass 하단 플로팅 독 */}
-      <nav className="md:hidden fixed bottom-3.5 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-lg z-40 bg-white/80 backdrop-blur-2xl border border-white/90 shadow-[0_14px_38px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/[0.04] rounded-full p-1.5 overflow-x-auto">
+      <nav
+        className={`md:hidden fixed bottom-3.5 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-lg z-40 backdrop-blur-2xl border rounded-full p-1.5 overflow-x-auto ${
+          darkMode
+            ? 'bg-slate-900/85 border-white/15 shadow-[0_14px_38px_rgba(0,0,0,0.55)]'
+            : 'bg-white/80 border-white/90 shadow-[0_14px_38px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/5'
+        }`}
+      >
         <div className="flex items-center justify-between gap-0.5 min-w-max">
           {navTabs.map(tab => {
             const active = activeTab === tab.id;
@@ -2100,7 +2967,7 @@ export default function FutsalCloudApp() {
                 className={`flex-1 flex flex-col items-center justify-center px-3 py-1.5 rounded-full text-[11px] font-bold transition-all whitespace-nowrap min-w-[54px] ${
                   active
                     ? 'bg-blue-600 text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]'
-                    : 'text-slate-500 hover:text-slate-800'
+                    : darkMode ? 'text-slate-400 hover:text-slate-100' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <tab.icon size={17} className="mb-0.5" />
@@ -2117,31 +2984,37 @@ export default function FutsalCloudApp() {
         {activeTab === 'dashboard' && (
           <div className="space-y-5">
             {previousGameMVPs && (
-              <div className="bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-purple-500/10 backdrop-blur-xl border border-white/80 rounded-[24px] px-5 py-4 shadow-[0_6px_24px_rgba(37,99,235,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <span className="text-xs font-bold text-blue-700 flex items-center gap-1.5">
+              <div
+                className={`backdrop-blur-xl border rounded-[24px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  darkMode
+                    ? 'bg-blue-500/10 border-blue-400/20'
+                    : 'bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-purple-500/10 border-white/80 shadow-[0_6px_24px_rgba(37,99,235,0.06)]'
+                }`}
+              >
+                <span className="text-xs font-bold text-blue-500 flex items-center gap-1.5">
                   🎉 {formatDateUI(previousGameMVPs.date)} 경기 최고의 활약
                 </span>
-                <div className="flex flex-wrap gap-3 text-sm text-slate-700">
-                  <span className="bg-white/75 px-3 py-1 rounded-full border border-white/80 font-medium">
-                    🔥 득점왕 <strong className="text-slate-900">{previousGameMVPs.topScorer.name}</strong> ({previousGameMVPs.topScorer.goals}골)
+                <div className="flex flex-wrap gap-2.5 text-sm">
+                  <span className={`px-3 py-1 rounded-full border font-medium ${darkMode ? 'bg-slate-900/70 border-white/10 text-slate-200' : 'bg-white/75 border-white/80 text-slate-700'}`}>
+                    🔥 득점왕 <strong className={theme.textTitle}>{previousGameMVPs.topScorer.name}</strong> ({previousGameMVPs.topScorer.goals}골)
                   </span>
-                  <span className="bg-white/75 px-3 py-1 rounded-full border border-white/80 font-medium">
-                    👟 도움왕 <strong className="text-slate-900">{previousGameMVPs.topAssist.name}</strong> ({previousGameMVPs.topAssist.assists}도움)
+                  <span className={`px-3 py-1 rounded-full border font-medium ${darkMode ? 'bg-slate-900/70 border-white/10 text-slate-200' : 'bg-white/75 border-white/80 text-slate-700'}`}>
+                    👟 도움왕 <strong className={theme.textTitle}>{previousGameMVPs.topAssist.name}</strong> ({previousGameMVPs.topAssist.assists}도움)
                   </span>
                 </div>
               </div>
             )}
 
             {/* 다가오는 경기 히어로 글래스 카드 */}
-            <section className={`${GLASS_CARD} p-6 sm:p-7 relative overflow-hidden`}>
+            <section className={`${theme.card} p-6 sm:p-7 relative overflow-hidden`}>
               <div
-                className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full opacity-40 blur-3xl"
-                style={{ background: 'radial-gradient(circle, rgba(59,130,246,0.45), transparent 70%)' }}
+                className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full opacity-35 blur-3xl"
+                style={{ background: 'radial-gradient(circle, rgba(59,130,246,0.5), transparent 70%)' }}
               />
               <div className="relative flex flex-wrap items-center justify-between gap-2 mb-5">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-blue-600 mb-1">Next Match</p>
-                  <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">다가오는 경기</h2>
+                  <p className="text-xs font-bold uppercase tracking-wider text-blue-500 mb-1">Next Match</p>
+                  <h2 className={`text-2xl font-extrabold tracking-tight ${theme.textTitle}`}>다가오는 경기</h2>
                 </div>
                 {upcomingMatch && (() => {
                   const isVoteClosed = new Date() > new Date(`${upcomingMatch.deadline_date}T${upcomingMatch.deadline_time}:00`);
@@ -2149,8 +3022,8 @@ export default function FutsalCloudApp() {
                     <span
                       className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold ${
                         isVoteClosed
-                          ? 'bg-slate-200/80 text-slate-600'
-                          : 'bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20'
+                          ? darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-200/80 text-slate-600'
+                          : 'bg-rose-500/15 text-rose-500 ring-1 ring-rose-500/25'
                       }`}
                     >
                       <span className={`w-2 h-2 rounded-full ${isVoteClosed ? 'bg-slate-400' : 'bg-rose-500 animate-pulse'}`} />
@@ -2163,37 +3036,37 @@ export default function FutsalCloudApp() {
               {upcomingMatch ? (
                 <div className="relative space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className={`${GLASS_SUBCARD} p-4 flex items-start gap-3`}>
-                      <span className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
+                    <div className={`${theme.subcard} p-4 flex items-start gap-3`}>
+                      <span className="w-9 h-9 rounded-xl bg-blue-500/15 text-blue-500 flex items-center justify-center shrink-0">
                         <Calendar size={18} />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-slate-500">경기 일시</p>
-                        <p className="text-sm font-bold text-slate-900 mt-0.5">
+                        <p className={`text-[11px] font-semibold ${theme.textSub}`}>경기 일시</p>
+                        <p className={`text-sm font-bold ${theme.textTitle} mt-0.5`}>
                           {formatDateUI(upcomingMatch.date, `${upcomingMatch.start_time} ~ ${upcomingMatch.end_time}`)}
                         </p>
                       </div>
                     </div>
 
-                    <div className={`${GLASS_SUBCARD} p-4 flex items-start gap-3`}>
-                      <span className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+                    <div className={`${theme.subcard} p-4 flex items-start gap-3`}>
+                      <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
                         <MapPin size={18} />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-slate-500">구장 위치</p>
-                        <p className="text-sm font-bold text-slate-900 mt-0.5 whitespace-pre-line">
+                        <p className={`text-[11px] font-semibold ${theme.textSub}`}>구장 위치</p>
+                        <p className={`text-sm font-bold ${theme.textTitle} mt-0.5 whitespace-pre-line`}>
                           {upcomingMatch.location || '미정'}
                         </p>
                       </div>
                     </div>
 
-                    <div className={`${GLASS_SUBCARD} p-4 flex items-start gap-3`}>
-                      <span className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center shrink-0">
+                    <div className={`${theme.subcard} p-4 flex items-start gap-3`}>
+                      <span className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-500 flex items-center justify-center shrink-0">
                         <Users size={18} />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-slate-500">투표 대상</p>
-                        <p className="text-sm font-bold text-indigo-700 mt-0.5">
+                        <p className={`text-[11px] font-semibold ${theme.textSub}`}>투표 대상</p>
+                        <p className="text-sm font-bold text-indigo-500 mt-0.5">
                           {getVoteTargetLabel(upcomingMatch.vote_gender || 'all')}
                         </p>
                       </div>
@@ -2201,14 +3074,18 @@ export default function FutsalCloudApp() {
                   </div>
 
                   {/* 현재 투표 현황 박스 */}
-                  <div className="bg-gradient-to-br from-blue-50/80 to-indigo-50/70 border border-blue-200/60 rounded-2xl p-5 text-center">
-                    <p className="text-sm font-semibold text-slate-600">
-                      현재 <strong className="text-blue-600 text-3xl font-black mx-1 tabular-nums">{records.filter(r => r.date === upcomingMatch.date).length}</strong>명 투표 완료
+                  <div className={`rounded-2xl p-5 text-center border ${
+                    darkMode
+                      ? 'bg-blue-500/10 border-blue-400/20'
+                      : 'bg-gradient-to-br from-blue-50/80 to-indigo-50/70 border-blue-200/60'
+                  }`}>
+                    <p className={`text-sm font-semibold ${theme.textSub}`}>
+                      현재 <strong className="text-blue-500 text-3xl font-black mx-1 tabular-nums">{records.filter(r => r.date === upcomingMatch.date).length}</strong>명 투표 완료
                     </p>
 
                     {upcomingMatch.has_party && (
-                      <div className="mt-4 pt-4 border-t border-blue-200/60">
-                        <p className="text-sm font-bold text-purple-700 flex justify-center items-center gap-1.5">
+                      <div className={`mt-4 pt-4 border-t ${darkMode ? 'border-white/10' : 'border-blue-200/60'}`}>
+                        <p className="text-sm font-bold text-purple-500 flex justify-center items-center gap-1.5">
                           🍻 뒷풀이 · {upcomingMatch.party_location || '장소 추후 공지'}
                         </p>
                         {(() => {
@@ -2217,13 +3094,17 @@ export default function FutsalCloudApp() {
                           const totalPartyCount = matchPartyCount + onlyPartyCount;
                           return (
                             <div className="flex flex-col items-center mt-1.5">
-                              <p className="text-xs text-slate-500">
-                                현재 <span className="font-bold text-purple-600 text-sm">{totalPartyCount}</span>명 참석 예정
+                              <p className={`text-xs ${theme.textSub}`}>
+                                현재 <span className="font-bold text-purple-500 text-sm">{totalPartyCount}</span>명 참석 예정
                                 {onlyPartyCount > 0 && ` (경기 ${matchPartyCount}명 + 뒷풀이만 ${onlyPartyCount}명)`}
                               </p>
                               <button
                                 onClick={() => setShowPartyListModal(true)}
-                                className="mt-2.5 text-xs bg-white/90 hover:bg-white text-purple-700 border border-purple-200/80 px-4 py-1.5 rounded-full font-bold shadow-sm transition-all"
+                                className={`mt-2.5 text-xs px-4 py-1.5 rounded-full font-bold shadow-sm border transition-all ${
+                                  darkMode
+                                    ? 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border-purple-400/30'
+                                    : 'bg-white/90 hover:bg-white text-purple-700 border-purple-200/80'
+                                }`}
                               >
                                 참석 명단 보기
                               </button>
@@ -2235,7 +3116,7 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <p className="text-xs font-semibold text-rose-600 flex items-center gap-1.5">
+                    <p className="text-xs font-semibold text-rose-500 flex items-center gap-1.5">
                       <Clock size={14} /> 마감: {formatDateUI(upcomingMatch.deadline_date, upcomingMatch.deadline_time)} 까지
                     </p>
                     {!isAdmin && (() => {
@@ -2257,22 +3138,24 @@ export default function FutsalCloudApp() {
                 </div>
               ) : (
                 <div className="text-center py-10">
-                  <p className="text-slate-500 font-bold text-base mb-1">아직 등록된 일정이 없습니다</p>
+                  <p className={`${theme.textSub} font-bold text-base mb-1`}>아직 등록된 일정이 없습니다</p>
                   <p className="text-slate-400 text-sm">운영진이 다음 경기 일정을 조율 중입니다.</p>
                 </div>
               )}
             </section>
 
             {/* 다음 경기 예정 */}
-            <div className="bg-white/50 backdrop-blur-xl border border-white/75 rounded-[24px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-slate-500 font-bold text-sm">
+            <div className={`backdrop-blur-xl border rounded-[24px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+              darkMode ? 'bg-slate-900/45 border-white/10' : 'bg-white/50 border-white/75'
+            }`}>
+              <div className={`flex items-center gap-2 ${theme.textSub} font-bold text-sm`}>
                 <span>🔜 다음 경기 예정</span>
               </div>
               {nextUpcomingMatch ? (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
-                  <span className="font-semibold text-slate-800">📅 {formatDateUI(nextUpcomingMatch.date)}</span>
+                <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-sm ${theme.textSub}`}>
+                  <span className={`font-semibold ${theme.textTitle}`}>📅 {formatDateUI(nextUpcomingMatch.date)}</span>
                   <span className="whitespace-pre-line">🏟️ {nextUpcomingMatch.location || '미정'}</span>
-                  <span className="text-xs font-bold text-indigo-600 bg-indigo-500/10 px-2.5 py-0.5 rounded-full">
+                  <span className="text-xs font-bold text-indigo-500 bg-indigo-500/15 px-2.5 py-0.5 rounded-full">
                     {getVoteTargetLabel(nextUpcomingMatch.vote_gender || 'all')}
                   </span>
                 </div>
@@ -2282,14 +3165,16 @@ export default function FutsalCloudApp() {
             </div>
 
             {/* 명예의 전당 */}
-            <Card title="🏆 명예의 전당" subtitle="정식 회원 누적 TOP 3">
+            <Card title="🏆 명예의 전당" subtitle="정식 회원 누적 TOP 3" darkMode={darkMode}>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className={`${GLASS_SUBCARD} p-4`}>
-                  <h3 className="text-xs font-bold text-slate-500 mb-3">⚽ 누적 득점 순위</h3>
+                <div className={`${theme.subcard} p-4`}>
+                  <h3 className={`text-xs font-bold ${theme.textSub} mb-3`}>⚽ 누적 득점 순위</h3>
                   <ul className="space-y-2">
                     {getRankings(allTimePlayersArray, 'goals').slice(0, 3).map((player, index) => (
-                      <li key={player.id} className="flex justify-between items-center bg-white/90 px-3.5 py-2.5 rounded-xl border border-slate-200/60">
-                        <span className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+                      <li key={player.id} className={`flex justify-between items-center px-3.5 py-2.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/70 border-white/10' : 'bg-white/90 border-slate-200/60'
+                      }`}>
+                        <span className={`flex items-center gap-2 font-bold ${theme.textTitle} text-sm`}>
                           <Crown
                             size={15}
                             className={
@@ -2302,18 +3187,20 @@ export default function FutsalCloudApp() {
                           />
                           {player.name}
                         </span>
-                        <span className="font-extrabold text-blue-600 text-sm tabular-nums">{player.goals}골</span>
+                        <span className="font-extrabold text-blue-500 text-sm tabular-nums">{player.goals}골</span>
                       </li>
                     ))}
                   </ul>
                 </div>
 
-                <div className={`${GLASS_SUBCARD} p-4`}>
-                  <h3 className="text-xs font-bold text-slate-500 mb-3">👟 누적 도움 순위</h3>
+                <div className={`${theme.subcard} p-4`}>
+                  <h3 className={`text-xs font-bold ${theme.textSub} mb-3`}>👟 누적 도움 순위</h3>
                   <ul className="space-y-2">
                     {getRankings(allTimePlayersArray, 'assists').slice(0, 3).map((player, index) => (
-                      <li key={player.id} className="flex justify-between items-center bg-white/90 px-3.5 py-2.5 rounded-xl border border-slate-200/60">
-                        <span className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+                      <li key={player.id} className={`flex justify-between items-center px-3.5 py-2.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/70 border-white/10' : 'bg-white/90 border-slate-200/60'
+                      }`}>
+                        <span className={`flex items-center gap-2 font-bold ${theme.textTitle} text-sm`}>
                           <Crown
                             size={15}
                             className={
@@ -2326,7 +3213,7 @@ export default function FutsalCloudApp() {
                           />
                           {player.name}
                         </span>
-                        <span className="font-extrabold text-emerald-600 text-sm tabular-nums">{player.assists}개</span>
+                        <span className="font-extrabold text-emerald-500 text-sm tabular-nums">{player.assists}개</span>
                       </li>
                     ))}
                   </ul>
@@ -2336,18 +3223,32 @@ export default function FutsalCloudApp() {
           </div>
         )}
 
-        {/* --- 실전 전광판 탭 --- */}
+        {/* --- 실전 전광판 탭 (실시간 득점/어시스트 연동 포함) --- */}
         {activeTab === 'live_board' && (
           <div className="space-y-4">
             <div
-              className="text-white p-6 sm:p-10 rounded-[32px] shadow-[0_24px_60px_rgba(15,23,42,0.3)] border border-white/15 flex flex-col items-center relative overflow-hidden"
+              className="text-white p-6 sm:p-10 rounded-[32px] shadow-[0_24px_60px_rgba(15,23,42,0.35)] border border-white/15 flex flex-col items-center relative overflow-hidden"
               style={{
                 background: 'linear-gradient(145deg, #0f172a 0%, #111827 55%, #1e1b4b 100%)'
               }}
             >
-              <span className="text-xs font-bold tracking-widest uppercase text-slate-300 bg-white/10 backdrop-blur-md px-3.5 py-1 rounded-full border border-white/15 mb-4">
-                LIVE SCOREBOARD
-              </span>
+              <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
+                <span className="text-xs font-bold tracking-widest uppercase text-slate-300 bg-white/10 backdrop-blur-md px-3.5 py-1 rounded-full border border-white/15">
+                  LIVE SCOREBOARD · {selectedDate}
+                </span>
+                {isAdmin && (
+                  <button
+                    onClick={() => setLinkLiveToDB(prev => !prev)}
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full border transition-all ${
+                      linkLiveToDB
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                        : 'bg-white/10 border-white/15 text-slate-400'
+                    }`}
+                  >
+                    <Zap size={13} /> {linkLiveToDB ? '득점·어시 DB 연동 ON' : 'DB 연동 OFF'}
+                  </button>
+                )}
+              </div>
 
               <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tracking-tight tabular-nums text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.35)] mb-6">
                 {formatTime(timerSeconds)}
@@ -2368,7 +3269,7 @@ export default function FutsalCloudApp() {
                 </button>
                 <button
                   onClick={() => setTimerSeconds(900)}
-                  className="px-4 py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-full text-xs font-bold text-slate-300 transition-colors"
+                  className="px-4 py-2.5 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full text-xs font-bold text-slate-300 transition-colors"
                 >
                   15분 리셋
                 </button>
@@ -2385,8 +3286,18 @@ export default function FutsalCloudApp() {
               </div>
 
               <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-8 max-w-2xl">
-                <div className="bg-white/[0.06] backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
-                  <span className="text-sm sm:text-base font-bold text-sky-400 mb-2">TEAM 1</span>
+                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
+                  <select
+                    value={liveTeamA}
+                    onChange={e => setLiveTeamA(Number(e.target.value))}
+                    className="bg-transparent text-sm sm:text-base font-bold text-sky-400 mb-2 text-center outline-none cursor-pointer"
+                  >
+                    {Array.from({ length: maxTeamsToday }).map((_, idx) => (
+                      <option key={idx + 1} value={idx + 1} className="bg-slate-900 text-white">
+                        TEAM {idx + 1}
+                      </option>
+                    ))}
+                  </select>
                   <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tabular-nums mb-5">{scoreTeam1}</div>
                   <div className="flex gap-2.5">
                     <button
@@ -2396,7 +3307,7 @@ export default function FutsalCloudApp() {
                       -
                     </button>
                     <button
-                      onClick={() => setScoreTeam1(scoreTeam1 + 1)}
+                      onClick={() => handleLiveScorePlus(1)}
                       className="w-16 h-11 bg-blue-500 hover:bg-blue-400 rounded-full font-black text-2xl shadow-[0_6px_20px_rgba(59,130,246,0.45)] transition-all active:scale-95"
                     >
                       +
@@ -2406,8 +3317,18 @@ export default function FutsalCloudApp() {
 
                 <div className="text-2xl sm:text-3xl font-black text-slate-500">VS</div>
 
-                <div className="bg-white/[0.06] backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
-                  <span className="text-sm sm:text-base font-bold text-rose-400 mb-2">TEAM 2</span>
+                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-[28px] p-5 sm:p-6 flex flex-col items-center">
+                  <select
+                    value={liveTeamB}
+                    onChange={e => setLiveTeamB(Number(e.target.value))}
+                    className="bg-transparent text-sm sm:text-base font-bold text-rose-400 mb-2 text-center outline-none cursor-pointer"
+                  >
+                    {Array.from({ length: maxTeamsToday }).map((_, idx) => (
+                      <option key={idx + 1} value={idx + 1} className="bg-slate-900 text-white">
+                        TEAM {idx + 1}
+                      </option>
+                    ))}
+                  </select>
                   <div className="text-[4.5rem] sm:text-[7rem] font-black leading-none tabular-nums mb-5">{scoreTeam2}</div>
                   <div className="flex gap-2.5">
                     <button
@@ -2417,7 +3338,7 @@ export default function FutsalCloudApp() {
                       -
                     </button>
                     <button
-                      onClick={() => setScoreTeam2(scoreTeam2 + 1)}
+                      onClick={() => handleLiveScorePlus(2)}
                       className="w-16 h-11 bg-rose-500 hover:bg-rose-400 rounded-full font-black text-2xl shadow-[0_6px_20px_rgba(244,63,94,0.45)] transition-all active:scale-95"
                     >
                       +
@@ -2428,9 +3349,10 @@ export default function FutsalCloudApp() {
 
               <button
                 onClick={() => {
-                  if (window.confirm('점수를 0:0으로 초기화할까요?')) {
+                  if (window.confirm('점수와 라이브 득점 로그를 초기화할까요?')) {
                     setScoreTeam1(0);
                     setScoreTeam2(0);
+                    setLiveGoalEvents([]);
                   }
                 }}
                 className="mt-8 text-xs font-semibold text-slate-400 hover:text-white transition-colors"
@@ -2439,8 +3361,29 @@ export default function FutsalCloudApp() {
               </button>
             </div>
 
-            <div className={`${GLASS_CARD} px-5 py-3.5 text-center text-xs sm:text-sm font-medium text-slate-600`}>
-              💡 구장에서 스마트폰을 <strong className="text-slate-900">가로로 눕혀두면</strong> 화면 꺼짐 방지와 함께 깔끔한 전광판으로 쓸 수 있어요.
+            {liveGoalEvents.length > 0 && (
+              <Card title="⚡ 실시간 득점 타임라인" subtitle="전광판에서 바로 반영된 기록" darkMode={darkMode}>
+                <div className="space-y-2">
+                  {liveGoalEvents.map(ev => (
+                    <div key={ev.id} className={`${theme.subcard} px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm`}>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-xs text-slate-400">{ev.time}</span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
+                          TEAM {ev.teamNo}
+                        </span>
+                        <span className={`font-bold ${theme.textTitle}`}>⚽ {ev.scorerName}</span>
+                      </div>
+                      {ev.assisterName && (
+                        <span className={`text-xs ${theme.textSub}`}>👟 도움: {ev.assisterName}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            <div className={`${theme.card} px-5 py-3.5 text-center text-xs sm:text-sm font-medium ${theme.textSub}`}>
+              💡 운영진 로그인 상태에서 팀 배정이 완료되어 있으면 <strong className={theme.textTitle}>+ 버튼</strong>으로 득점·어시스트를 바로 DB에 반영할 수 있어요.
             </div>
           </div>
         )}
@@ -2449,16 +3392,16 @@ export default function FutsalCloudApp() {
         {activeTab === 'players' && (
           <div className="space-y-5">
             {isAdmin && (
-              <Card title="회원 등록" subtitle="운영진 전용">
+              <Card title="회원 등록" subtitle="운영진 전용" darkMode={darkMode}>
                 <div className="flex flex-wrap gap-2.5 mb-3 items-center">
                   <input
                     placeholder="이름"
-                    className={`${GLASS_INPUT} w-32`}
+                    className={`${theme.input} w-32`}
                     value={newPlayer.name}
                     onChange={e => handleNewPlayerChange('name', e.target.value)}
                   />
                   <select
-                    className={GLASS_INPUT}
+                    className={theme.input}
                     value={newPlayer.gender}
                     onChange={e => handleNewPlayerChange('gender', e.target.value)}
                   >
@@ -2466,7 +3409,7 @@ export default function FutsalCloudApp() {
                     <option>여성</option>
                   </select>
                   <select
-                    className={`${GLASS_INPUT} bg-amber-50/80 text-amber-900 font-semibold`}
+                    className={`${theme.input} font-semibold`}
                     value={newPlayer.group}
                     onChange={e => handleNewPlayerChange('group', e.target.value)}
                   >
@@ -2476,14 +3419,14 @@ export default function FutsalCloudApp() {
                 </div>
 
                 {newPlayer.group === '스타즈' && (
-                  <div className="flex flex-wrap items-center gap-2.5 bg-blue-50/80 p-3.5 rounded-2xl border border-blue-200/70 mb-3">
-                    <span className="font-bold text-xs text-blue-800 flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-2.5 bg-blue-500/10 p-3.5 rounded-2xl border border-blue-500/20 mb-3">
+                    <span className="font-bold text-xs text-blue-500 flex items-center gap-1">
                       <Star size={14} className="fill-blue-500 text-blue-500" /> 스타즈 설정
                     </span>
-                    <span className="text-xs font-bold bg-white px-2.5 py-1 rounded-full border border-blue-200">
+                    <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${darkMode ? 'bg-slate-900 border-white/15' : 'bg-white border-blue-200'}`}>
                       {newPlayer.stars_type}
                     </span>
-                    <span className="text-xs text-slate-600">만료일: {newPlayer.expire_date || '-'}</span>
+                    <span className={`text-xs ${theme.textSub}`}>만료일: {newPlayer.expire_date || '-'}</span>
                     <button
                       onClick={() => openStarsModal('new', '스타즈')}
                       className="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-full ml-auto flex items-center gap-1 font-semibold"
@@ -2502,13 +3445,15 @@ export default function FutsalCloudApp() {
                     { key: 'touch', label: '터치' },
                     { key: 'stamina', label: '체력' },
                   ].map(s => (
-                    <div key={s.key} className={`${GLASS_SUBCARD} p-2 text-center`}>
-                      <div className="text-[11px] font-semibold text-slate-500 mb-1">{s.label}</div>
+                    <div key={s.key} className={`${theme.subcard} p-2 text-center`}>
+                      <div className={`text-[11px] font-semibold ${theme.textSub} mb-1`}>{s.label}</div>
                       <input
                         type="number"
                         min="0"
                         max="10"
-                        className="w-full bg-white rounded-xl border border-slate-200/80 py-1 text-center font-bold text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                        className={`w-full rounded-xl border py-1 text-center font-bold text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
+                          darkMode ? 'bg-slate-900 border-white/10 text-white' : 'bg-white border-slate-200/80 text-slate-900'
+                        }`}
                         value={newPlayer[s.key]}
                         onChange={e => {
                           const val = Number(e.target.value);
@@ -2520,7 +3465,7 @@ export default function FutsalCloudApp() {
                 </div>
                 <button
                   onClick={handleAddPlayer}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-2xl font-bold text-sm flex justify-center items-center gap-1.5 shadow-sm transition-all active:scale-[0.99]"
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold text-sm flex justify-center items-center gap-1.5 shadow-sm transition-all active:scale-[0.99]"
                 >
                   <Plus size={16} /> 명단에 추가하기
                 </button>
@@ -2529,7 +3474,8 @@ export default function FutsalCloudApp() {
 
             <Card
               title="선수 목록"
-              subtitle="선수 이름을 누르면 상세 능력치와 레벨 추이를 볼 수 있어요"
+              subtitle="선수 이름을 누르면 FC 홀로그램 카드·콤비·레벨 추이를 볼 수 있어요"
+              darkMode={darkMode}
               action={
                 isAdmin && (
                   <button
@@ -2542,22 +3488,21 @@ export default function FutsalCloudApp() {
                 )
               }
             >
-              <div className="mb-4 text-xs bg-blue-50/75 text-blue-700 border border-blue-200/60 rounded-2xl px-4 py-2.5 font-medium">
+              <div className="mb-4 text-xs bg-blue-500/10 text-blue-500 border border-blue-500/20 rounded-2xl px-4 py-2.5 font-medium">
                 💡 자동 Lv = 기본 능력치 + 최근 4경기 출전률 + 성별 대비 폼 + 본인 최근 폼 + 활약도(약 25%) · 변동 -1.20 ~ +1.20
               </div>
 
-              {/* 검색 & 필터 컨트롤 */}
               <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <div className="inline-flex bg-slate-100/90 p-1 rounded-full">
+                  <div className={`inline-flex p-1 rounded-full ${darkMode ? 'bg-white/10' : 'bg-slate-100/90'}`}>
                     {['all', '남성', '여성'].map(f => (
                       <button
                         key={f}
                         onClick={() => setFilterGender(f)}
                         className={`px-3.5 py-1.5 text-xs rounded-full font-bold transition-all ${
                           filterGender === f
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-500 hover:text-slate-800'
+                            ? darkMode ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-slate-900 shadow-sm'
+                            : theme.textSub
                         }`}
                       >
                         {f === 'all' ? '전체' : f}
@@ -2569,8 +3514,8 @@ export default function FutsalCloudApp() {
                     onClick={() => setShowGuestsInList(!showGuestsInList)}
                     className={`text-xs px-3 py-1.5 rounded-full font-semibold border transition-colors ${
                       showGuestsInList
-                        ? 'bg-emerald-500/10 text-emerald-700 border-emerald-200'
-                        : 'bg-white/80 text-slate-500 border-slate-200/80 hover:bg-slate-50'
+                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                        : darkMode ? 'bg-white/5 text-slate-400 border-white/10' : 'bg-white/80 text-slate-500 border-slate-200/80'
                     }`}
                   >
                     {showGuestsInList ? '게스트 포함 중' : '게스트 숨김'}
@@ -2579,7 +3524,7 @@ export default function FutsalCloudApp() {
                   {isAdmin && showGuestsInList && (
                     <button
                       onClick={handleClearGuests}
-                      className="text-xs px-3 py-1.5 bg-rose-500/10 text-rose-600 rounded-full font-semibold hover:bg-rose-500/20"
+                      className="text-xs px-3 py-1.5 bg-rose-500/15 text-rose-500 rounded-full font-semibold hover:bg-rose-500/25"
                     >
                       게스트 일괄 삭제
                     </button>
@@ -2593,7 +3538,7 @@ export default function FutsalCloudApp() {
                     placeholder="선수 이름 검색..."
                     value={playerSearch}
                     onChange={e => setPlayerSearch(e.target.value)}
-                    className={`${GLASS_INPUT} w-full pl-9 py-2 rounded-full text-xs`}
+                    className={`${theme.input} w-full pl-9 py-2 rounded-full text-xs`}
                   />
                 </div>
               </div>
@@ -2601,21 +3546,21 @@ export default function FutsalCloudApp() {
               <div className="overflow-x-auto -mx-2 px-2">
                 <table className="w-full text-sm text-center whitespace-nowrap">
                   <thead>
-                    <tr className="text-xs text-slate-500 font-semibold border-b border-slate-200/70">
-                      <th className="py-3 px-2 cursor-pointer hover:text-slate-800" onClick={() => handleSort('name')}>
+                    <tr className={`text-xs ${theme.textSub} font-semibold border-b ${theme.divider}`}>
+                      <th className="py-3 px-2 cursor-pointer" onClick={() => handleSort('name')}>
                         이름 <SortIcon colKey="name" />
                       </th>
                       <th className="py-3 px-2">성별</th>
-                      <th className="py-3 px-2 text-blue-600 cursor-pointer hover:text-blue-800" onClick={() => handleSort('dynamic_level')}>
+                      <th className="py-3 px-2 text-blue-500 cursor-pointer" onClick={() => handleSort('dynamic_level')}>
                         자동 Lv <SortIcon colKey="dynamic_level" />
                       </th>
-                      <th className="py-3 px-2 cursor-pointer hover:text-slate-800" onClick={() => handleSort('manner_score')}>
+                      <th className="py-3 px-2 cursor-pointer" onClick={() => handleSort('manner_score')}>
                         매너 <SortIcon colKey="manner_score" />
                       </th>
                       {isAdmin && <th className="py-3 px-2">관리</th>}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className={`divide-y ${darkMode ? 'divide-white/5' : 'divide-slate-100'}`}>
                     {processedPlayers.map(p => {
                       const isEditing = editingId === p.id;
                       const baseLv = calculateLevel(p);
@@ -2623,19 +3568,19 @@ export default function FutsalCloudApp() {
                       return (
                         <tr
                           key={p.id}
-                          className={`hover:bg-blue-50/40 transition-colors cursor-pointer ${p.group === '게스트' ? 'bg-emerald-50/30' : ''}`}
+                          className={`${theme.rowHover} transition-colors cursor-pointer ${p.group === '게스트' ? 'bg-emerald-500/5' : ''}`}
                           onDoubleClick={() => !isEditing && setDetailPlayer(p)}
                         >
                           {isEditing ? (
                             <>
                               <td className="p-2 flex flex-col gap-1 items-center">
                                 <input
-                                  className="border border-slate-200 rounded-xl w-24 text-center text-xs py-1 bg-white"
+                                  className={`border rounded-xl w-24 text-center text-xs py-1 ${darkMode ? 'bg-slate-800 border-white/15 text-white' : 'bg-white border-slate-200'}`}
                                   value={editForm.name}
                                   onChange={e => handleEditChange('name', e.target.value)}
                                 />
                                 <select
-                                  className="border border-slate-200 rounded-xl text-xs bg-amber-50 px-2 py-0.5"
+                                  className={`border rounded-xl text-xs px-2 py-0.5 ${darkMode ? 'bg-slate-800 border-white/15 text-amber-300' : 'bg-amber-50 border-slate-200'}`}
                                   value={editForm.group || '일반'}
                                   onChange={e => handleEditChange('group', e.target.value)}
                                 >
@@ -2649,7 +3594,7 @@ export default function FutsalCloudApp() {
                                       e.stopPropagation();
                                       openStarsModal('edit', '스타즈');
                                     }}
-                                    className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-semibold"
+                                    className="text-[10px] bg-blue-500/20 text-blue-500 px-2 py-0.5 rounded-full font-semibold"
                                   >
                                     {editForm.stars_type} 설정 ⚙️
                                   </button>
@@ -2657,7 +3602,7 @@ export default function FutsalCloudApp() {
                               </td>
                               <td className="p-2">
                                 <select
-                                  className="border border-slate-200 rounded-xl text-xs px-2 py-1 bg-white"
+                                  className={`border rounded-xl text-xs px-2 py-1 ${darkMode ? 'bg-slate-800 border-white/15 text-white' : 'bg-white border-slate-200'}`}
                                   value={editForm.gender}
                                   onChange={e => handleEditChange('gender', e.target.value)}
                                 >
@@ -2673,7 +3618,7 @@ export default function FutsalCloudApp() {
                                       type="number"
                                       min="0"
                                       max="10"
-                                      className="border border-slate-200 rounded-lg w-8 py-1 text-center text-xs bg-white"
+                                      className={`border rounded-lg w-8 py-1 text-center text-xs ${darkMode ? 'bg-slate-800 border-white/15 text-white' : 'bg-white border-slate-200'}`}
                                       value={editForm[s]}
                                       onChange={e => handleEditChange(s, Number(e.target.value))}
                                     />
@@ -2684,10 +3629,10 @@ export default function FutsalCloudApp() {
                               {isAdmin && (
                                 <td className="p-2">
                                   <div className="flex justify-center gap-1.5">
-                                    <button onClick={saveEditing} className="p-1.5 rounded-full bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25">
+                                    <button onClick={saveEditing} className="p-1.5 rounded-full bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25">
                                       <Save size={15} />
                                     </button>
-                                    <button onClick={cancelEditing} className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200">
+                                    <button onClick={cancelEditing} className="p-1.5 rounded-full bg-slate-500/15 text-slate-400 hover:bg-slate-500/25">
                                       <X size={15} />
                                     </button>
                                   </div>
@@ -2698,15 +3643,15 @@ export default function FutsalCloudApp() {
                             <>
                               <td className="py-3.5 px-2" onClick={() => setDetailPlayer(p)}>
                                 <div className="inline-flex items-center gap-1 hover:underline decoration-blue-400 underline-offset-4">
-                                  <PlayerName player={p} records={records} hideBadge={true} />
+                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
                                 </div>
                               </td>
                               <td className="py-3.5 px-2">
                                 <span
                                   className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                                     p.gender === '남성'
-                                      ? 'bg-blue-500/10 text-blue-700'
-                                      : 'bg-pink-500/10 text-pink-600'
+                                      ? 'bg-blue-500/15 text-blue-500'
+                                      : 'bg-pink-500/15 text-pink-500'
                                   }`}
                                 >
                                   {p.gender}
@@ -2716,7 +3661,7 @@ export default function FutsalCloudApp() {
                                 <div className="flex flex-col items-center">
                                   <span
                                     className={`font-extrabold ${
-                                      diff > 0 ? 'text-rose-500' : diff < 0 ? 'text-blue-600' : 'text-slate-800'
+                                      diff > 0 ? 'text-rose-500' : diff < 0 ? 'text-blue-500' : theme.textTitle
                                     }`}
                                   >
                                     {p.dynamic_level}
@@ -2733,16 +3678,16 @@ export default function FutsalCloudApp() {
                                   <span
                                     className={`font-bold text-xs ${
                                       (p.manner_score || 100) >= 120
-                                        ? 'text-blue-600'
+                                        ? 'text-blue-500'
                                         : (p.manner_score || 100) < 90
-                                          ? 'text-rose-600'
-                                          : 'text-slate-700'
+                                          ? 'text-rose-500'
+                                          : theme.textSub
                                     }`}
                                   >
                                     {p.manner_score ?? 100}점
                                   </span>
                                   {(p.yellow_cards || 0) > 0 && (
-                                    <span className="text-[10px] bg-rose-500/10 text-rose-600 px-1.5 py-0.5 rounded-full font-semibold mt-0.5">
+                                    <span className="text-[10px] bg-rose-500/15 text-rose-500 px-1.5 py-0.5 rounded-full font-semibold mt-0.5">
                                       경고 {p.yellow_cards}
                                     </span>
                                   )}
@@ -2756,7 +3701,7 @@ export default function FutsalCloudApp() {
                                         e.stopPropagation();
                                         handleManner(p.id, 5);
                                       }}
-                                      className="p-1.5 rounded-full text-blue-600 bg-blue-500/10 hover:bg-blue-500/20 transition-colors"
+                                      className="p-1.5 rounded-full text-blue-500 bg-blue-500/15 hover:bg-blue-500/25 transition-colors"
                                       title="매너 칭찬 (+5점)"
                                     >
                                       <ThumbsUp size={13} />
@@ -2766,7 +3711,7 @@ export default function FutsalCloudApp() {
                                         e.stopPropagation();
                                         handleYellowCard(p.id);
                                       }}
-                                      className="p-1.5 rounded-full text-rose-600 bg-rose-500/10 hover:bg-rose-500/20 transition-colors"
+                                      className="p-1.5 rounded-full text-rose-500 bg-rose-500/15 hover:bg-rose-500/25 transition-colors"
                                       title="옐로카드 (매너-10점)"
                                     >
                                       <AlertTriangle size={13} />
@@ -2776,7 +3721,7 @@ export default function FutsalCloudApp() {
                                         e.stopPropagation();
                                         startEditing(p);
                                       }}
-                                      className="p-1.5 rounded-full text-slate-500 hover:bg-slate-100 hover:text-blue-600 transition-colors"
+                                      className="p-1.5 rounded-full text-slate-400 hover:bg-slate-500/15 hover:text-blue-500 transition-colors"
                                     >
                                       <Edit2 size={14} />
                                     </button>
@@ -2785,7 +3730,7 @@ export default function FutsalCloudApp() {
                                         e.stopPropagation();
                                         handleDeletePlayer(p.id);
                                       }}
-                                      className="p-1.5 rounded-full text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                                      className="p-1.5 rounded-full text-slate-400 hover:bg-rose-500/15 hover:text-rose-500 transition-colors"
                                     >
                                       <Trash2 size={14} />
                                     </button>
@@ -2816,6 +3761,7 @@ export default function FutsalCloudApp() {
           <Card
             title="회원 장부"
             subtitle="전체 회원의 멤버십 상태와 출석을 확인하고 CSV로 내보냅니다"
+            darkMode={darkMode}
             action={
               <button
                 onClick={exportToCSV}
@@ -2828,38 +3774,38 @@ export default function FutsalCloudApp() {
             <div className="overflow-x-auto -mx-2 px-2">
               <table className="w-full text-sm text-center whitespace-nowrap">
                 <thead>
-                  <tr className="text-xs text-slate-500 font-semibold border-b border-slate-200/70">
+                  <tr className={`text-xs ${theme.textSub} font-semibold border-b ${theme.divider}`}>
                     <th className="py-3 px-2">이름</th>
                     <th className="py-3 px-2">등급</th>
                     <th className="py-3 px-2">가입유형</th>
-                    <th className="py-3 px-2 text-rose-600">만료일</th>
-                    <th className="py-3 px-2 text-blue-600">총 출석</th>
+                    <th className="py-3 px-2 text-rose-500">만료일</th>
+                    <th className="py-3 px-2 text-blue-500">총 출석</th>
                     <th className="py-3 px-2">상태</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className={`divide-y ${darkMode ? 'divide-white/5' : 'divide-slate-100'}`}>
                   {players.filter(p => p.group !== '게스트').map(p => {
                     const isStar = p.group === '스타즈';
                     const dday = isStar ? getDday(p.expire_date) : null;
                     const att = playerStats[p.id]?.attendance || 0;
 
                     return (
-                      <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={p.id} className={`${theme.rowHover} transition-colors`}>
                         <td className="py-3 px-2">
-                          <PlayerName player={p} records={records} hideBadge={true} />
+                          <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
                         </td>
                         <td className="py-3 px-2">
                           <span
                             className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                              isStar ? 'bg-amber-500/15 text-amber-800' : 'bg-slate-100 text-slate-600'
+                              isStar ? 'bg-amber-500/15 text-amber-500' : darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'
                             }`}
                           >
                             {p.group || '일반'}
                           </span>
                         </td>
-                        <td className="py-3 px-2 text-slate-600 text-xs">{p.stars_type || '-'}</td>
-                        <td className="py-3 px-2 font-semibold text-rose-600 text-xs tabular-nums">{p.expire_date || '-'}</td>
-                        <td className="py-3 px-2 font-bold text-blue-600 tabular-nums">{att}회</td>
+                        <td className={`py-3 px-2 ${theme.textSub} text-xs`}>{p.stars_type || '-'}</td>
+                        <td className="py-3 px-2 font-semibold text-rose-500 text-xs tabular-nums">{p.expire_date || '-'}</td>
+                        <td className="py-3 px-2 font-bold text-blue-500 tabular-nums">{att}회</td>
                         <td className="py-3 px-2"><DdayBadge dday={dday} /></td>
                       </tr>
                     );
@@ -2870,35 +3816,35 @@ export default function FutsalCloudApp() {
           </Card>
         )}
 
-        {/* --- 3. 참여 관리 (운영진 전용) --- */}
+        {/* --- 3. 참여 관리 (운영진 전용 + 입금/지각 토글) --- */}
         {isAdmin && activeTab === 'attendance' && (
           <div className="space-y-5">
-            <Card title="이번 주 투표 · 경기 관리" subtitle="일정, 장소, 마감 시간 및 카카오톡 공지를 한 번에 관리하세요">
+            <Card title="이번 주 투표 · 경기 관리" subtitle="일정, 장소, 마감 시간 및 카카오톡 공지를 한 번에 관리하세요" darkMode={darkMode}>
               <div className="space-y-4">
-                <div className={`${GLASS_SUBCARD} p-4 sm:p-5 space-y-4`}>
+                <div className={`${theme.subcard} p-4 sm:p-5 space-y-4`}>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1.5">경기 날짜</label>
+                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 날짜</label>
                       <input
                         type="date"
-                        className={`${GLASS_INPUT} w-full font-bold`}
+                        className={`${theme.input} w-full font-bold`}
                         value={selectedDate}
                         onChange={e => handleScheduleDateChange(e.target.value)}
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1.5">경기 시간</label>
+                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 시간</label>
                       <div className="flex items-center gap-2">
                         <input
                           type="time"
-                          className={`${GLASS_INPUT} flex-1`}
+                          className={`${theme.input} flex-1`}
                           value={matchTimeStart}
                           onChange={e => setMatchTimeStart(e.target.value)}
                         />
                         <span className="text-slate-400 font-bold">~</span>
                         <input
                           type="time"
-                          className={`${GLASS_INPUT} flex-1`}
+                          className={`${theme.input} flex-1`}
                           value={matchTimeEnd}
                           onChange={e => setMatchTimeEnd(e.target.value)}
                         />
@@ -2906,21 +3852,21 @@ export default function FutsalCloudApp() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-200/70">
+                  <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t ${theme.divider}`}>
                     <div className="md:col-span-2">
-                      <label className="block text-xs font-bold text-slate-600 mb-1.5">경기 장소</label>
+                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>경기 장소</label>
                       <textarea
                         rows={2}
                         placeholder="풋살장 이름/주소를 입력하세요. 비워두면 '미정'으로 저장됩니다."
-                        className={`${GLASS_INPUT} w-full resize-none`}
+                        className={`${theme.input} w-full resize-none`}
                         value={matchLocation}
                         onChange={e => setMatchLocation(e.target.value)}
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1.5">투표 대상</label>
+                      <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>투표 대상</label>
                       <select
-                        className={`${GLASS_INPUT} w-full font-semibold`}
+                        className={`${theme.input} w-full font-semibold`}
                         value={voteGender}
                         onChange={e => setVoteGender(e.target.value)}
                       >
@@ -2931,28 +3877,28 @@ export default function FutsalCloudApp() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200/70">
+                  <div className={`grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t ${theme.divider}`}>
                     <div>
-                      <label className="block text-xs font-bold text-rose-600 mb-1.5">투표 마감 날짜</label>
+                      <label className="block text-xs font-bold text-rose-500 mb-1.5">투표 마감 날짜</label>
                       <input
                         type="date"
-                        className={`${GLASS_INPUT} w-full`}
+                        className={`${theme.input} w-full`}
                         value={deadlineDate}
                         onChange={e => setDeadlineDate(e.target.value)}
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-rose-600 mb-1.5">투표 마감 시간</label>
+                      <label className="block text-xs font-bold text-rose-500 mb-1.5">투표 마감 시간</label>
                       <input
                         type="time"
-                        className={`${GLASS_INPUT} w-full`}
+                        className={`${theme.input} w-full`}
                         value={deadlineTime}
                         onChange={e => setDeadlineTime(e.target.value)}
                       />
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-3 border-t border-slate-200/70">
+                  <div className={`flex flex-col sm:flex-row sm:items-center gap-4 pt-3 border-t ${theme.divider}`}>
                     <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -2960,12 +3906,12 @@ export default function FutsalCloudApp() {
                         checked={hasParty}
                         onChange={e => setHasParty(e.target.checked)}
                       />
-                      <span className="text-sm font-bold text-purple-800">🍻 뒷풀이 {hasParty ? '있음' : '없음'}</span>
+                      <span className="text-sm font-bold text-purple-500">🍻 뒷풀이 {hasParty ? '있음' : '없음'}</span>
                     </label>
                     {hasParty && (
                       <input
                         placeholder="뒷풀이 장소를 입력하세요"
-                        className={`${GLASS_INPUT} flex-1`}
+                        className={`${theme.input} flex-1`}
                         value={partyLocation}
                         onChange={e => setPartyLocation(e.target.value)}
                       />
@@ -2975,7 +3921,7 @@ export default function FutsalCloudApp() {
 
                 <button
                   onClick={handleSaveSchedule}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-2xl font-bold text-sm shadow-sm flex justify-center items-center gap-2 transition-all active:scale-[0.99]"
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-2xl font-bold text-sm shadow-sm flex justify-center items-center gap-2 transition-all active:scale-[0.99]"
                 >
                   <Calendar size={17} /> 경기 일정 · 장소 · 투표 설정 저장하기
                 </button>
@@ -2989,7 +3935,7 @@ export default function FutsalCloudApp() {
                   </button>
                   <button
                     onClick={shareMatchReminder}
-                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99]"
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99]"
                   >
                     <Bell size={18} /> 2. 당일 경기 안내 공유
                   </button>
@@ -2997,37 +3943,97 @@ export default function FutsalCloudApp() {
               </div>
             </Card>
 
+            {/* 입금 · 지각 요약 바 */}
+            <div className={`${theme.card} px-5 py-4 flex flex-wrap items-center justify-between gap-3`}>
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <CreditCard size={17} className="text-emerald-500" />
+                <span className={theme.textTitle}>{selectedDate} 정산 · 지각 현황</span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs font-bold">
+                <span className="px-3 py-1 rounded-full bg-blue-500/15 text-blue-500">
+                  참석 {attendanceFeeSummary.total}명
+                </span>
+                <span className="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-500">
+                  입금 완료 {attendanceFeeSummary.paidCount}/{attendanceFeeSummary.feeTargets}명
+                </span>
+                <span className="px-3 py-1 rounded-full bg-rose-500/15 text-rose-500">
+                  지각 {attendanceFeeSummary.lateCount}명
+                </span>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {['남성', '여성'].map(gender => {
                 const genderBlocked = voteGender !== 'all' && voteGender !== gender;
                 return (
-                  <Card key={gender} title={`${gender}${genderBlocked ? ' · 투표 제한' : ''}`}>
+                  <Card key={gender} title={`${gender}${genderBlocked ? ' · 투표 제한' : ''}`} darkMode={darkMode}>
                     <div className="space-y-2">
                       {sortedPlayersForVote.filter(p => p.gender === gender).map(p => {
                         const isChecked = tempAttendance.includes(p.id);
                         const canClick = isChecked || !genderBlocked;
+                        const status = checkStatusMap[p.id] || { paid: false, late: false };
+                        const isStar = p.group === '스타즈';
+
                         return (
                           <div
                             key={p.id}
-                            onClick={() => canClick && handleToggleAttendance(p.id)}
-                            className={`px-4 py-3 rounded-2xl border flex justify-between items-center transition-all ${
+                            className={`px-3.5 py-2.5 rounded-2xl border transition-all ${
                               isChecked
-                                ? 'bg-blue-500/10 border-blue-400/70 shadow-sm cursor-pointer'
+                                ? 'bg-blue-500/10 border-blue-500/40 shadow-sm'
                                 : genderBlocked
-                                  ? 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed opacity-60'
-                                  : 'bg-white/80 hover:bg-white border-slate-200/70 cursor-pointer'
+                                  ? darkMode ? 'bg-white/5 border-white/5 opacity-50' : 'bg-slate-100/70 border-slate-200/60 opacity-60'
+                                  : darkMode ? 'bg-white/5 hover:bg-white/10 border-white/10' : 'bg-white/80 hover:bg-white border-slate-200/70'
                             }`}
                           >
-                            <PlayerName player={p} records={records} />
-                            {genderBlocked && !isChecked ? (
-                              <Lock size={15} className="text-slate-400" />
-                            ) : (
-                              <div
-                                className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
-                                  isChecked ? 'bg-blue-600 text-white' : 'border-2 border-slate-300'
-                                }`}
-                              >
-                                {isChecked && <Check size={14} />}
+                            <div
+                              onClick={() => canClick && handleToggleAttendance(p.id)}
+                              className={`flex justify-between items-center ${canClick ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                            >
+                              <PlayerName player={p} records={records} darkMode={darkMode} />
+                              {genderBlocked && !isChecked ? (
+                                <Lock size={15} className="text-slate-400" />
+                              ) : (
+                                <div
+                                  className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+                                    isChecked ? 'bg-blue-600 text-white' : 'border-2 border-slate-400/50'
+                                  }`}
+                                >
+                                  {isChecked && <Check size={14} />}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* 참석 확정 인원: 입금 완료 · 지각 체크 칩 */}
+                            {isChecked && (
+                              <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-blue-500/15">
+                                {isStar ? (
+                                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-500">
+                                    ★ 스타즈 면제
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCheckStatus(p.id, 'paid')}
+                                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full transition-colors ${
+                                      status.paid
+                                        ? 'bg-emerald-500 text-white shadow-sm'
+                                        : darkMode ? 'bg-white/10 text-slate-300 hover:bg-white/15' : 'bg-white text-slate-500 border border-slate-200 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {status.paid ? '₩ 입금 완료' : '₩ 미입금'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCheckStatus(p.id, 'late')}
+                                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full transition-colors ${
+                                    status.late
+                                      ? 'bg-rose-500 text-white shadow-sm'
+                                      : darkMode ? 'bg-white/10 text-slate-300 hover:bg-white/15' : 'bg-white text-slate-500 border border-slate-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {status.late ? '⏰ 지각 체크됨' : '정상 출석'}
+                                </button>
                               </div>
                             )}
                           </div>
@@ -3044,53 +4050,66 @@ export default function FutsalCloudApp() {
         {/* --- 4. 팀/기록 관리 --- */}
         {activeTab === 'teams' && (
           <div className="space-y-5">
-            <div className={`${GLASS_CARD} p-4 sm:p-5 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4`}>
+            <div className={`${theme.card} p-4 sm:p-5 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4`}>
               <div className="flex items-center gap-2.5">
-                <span className="text-xs font-bold text-slate-500 shrink-0">경기 날짜</span>
+                <span className={`text-xs font-bold ${theme.textSub} shrink-0`}>경기 날짜</span>
                 <input
                   type="date"
-                  className={`${GLASS_INPUT} font-bold py-2`}
+                  className={`${theme.input} font-bold py-2`}
                   value={selectedDate}
                   onChange={e => setSelectedDate(e.target.value)}
                 />
               </div>
 
-              {isAdmin && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-2 bg-slate-100/90 px-3 py-1.5 rounded-full">
-                    <span className="text-xs font-bold text-slate-600">팀 수</span>
-                    <input
-                      type="number"
-                      min="2"
-                      value={teamCount}
-                      onChange={e => setTeamCount(e.target.value)}
-                      className="w-11 text-center rounded-full bg-white border border-slate-200 py-0.5 text-xs font-bold"
-                    />
-                  </div>
-                  <button
-                    onClick={generateTeams}
-                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors"
-                  >
-                    <RefreshCw size={13} /> 팀 자동 배정
-                  </button>
-                  <button
-                    onClick={handleShowTodayMVP}
-                    className="bg-amber-400 hover:bg-amber-500 text-amber-950 px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors"
-                  >
-                    <Trophy size={14} /> 오늘 MVP
-                  </button>
-                  <button
-                    onClick={handleCompleteMatch}
-                    className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors"
-                  >
-                    경기 종료
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleDownloadLineupImage}
+                  className={`px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors ${
+                    darkMode ? 'bg-white/10 hover:bg-white/15 text-white' : 'bg-slate-900 hover:bg-slate-800 text-white'
+                  }`}
+                >
+                  <Camera size={14} /> 라인업 이미지 저장
+                </button>
+
+                {isAdmin && (
+                  <>
+                    <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${darkMode ? 'bg-white/10' : 'bg-slate-100/90'}`}>
+                      <span className={`text-xs font-bold ${theme.textSub}`}>팀 수</span>
+                      <input
+                        type="number"
+                        min="2"
+                        value={teamCount}
+                        onChange={e => setTeamCount(e.target.value)}
+                        className={`w-11 text-center rounded-full border py-0.5 text-xs font-bold ${
+                          darkMode ? 'bg-slate-900 border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <button
+                      onClick={generateTeams}
+                      className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors"
+                    >
+                      <RefreshCw size={13} /> 팀 자동 배정
+                    </button>
+                    <button
+                      onClick={handleShowTodayMVP}
+                      className="bg-amber-400 hover:bg-amber-500 text-amber-950 px-4 py-2 rounded-full text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors"
+                    >
+                      <Trophy size={14} /> 오늘 MVP
+                    </button>
+                    <button
+                      onClick={handleCompleteMatch}
+                      className="bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors"
+                    >
+                      경기 종료
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {isAdmin && (
-              <Card title="대기 명단" subtitle="선택된 날짜에 투표 완료된 인원">
+              <Card title="대기 명단" subtitle="선택된 날짜에 투표 완료된 인원" darkMode={darkMode}>
                 {(() => {
                   const currentDayRecords = records.filter(r => r.date === selectedDate);
                   const attendedPlayers = currentDayRecords
@@ -3108,27 +4127,29 @@ export default function FutsalCloudApp() {
 
                   const renderPlayerBadge = (p) => {
                     const isAssigned = p.record.team > 0;
+                    const st = checkStatusMap[p.id];
                     return (
                       <div
                         key={p.id}
                         className={`px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 ${
                           isAssigned
-                            ? 'bg-slate-100/90 text-slate-500 border-slate-200/70'
-                            : 'bg-blue-500/10 text-blue-800 border-blue-200/80'
+                            ? darkMode ? 'bg-white/5 text-slate-400 border-white/10' : 'bg-slate-100/90 text-slate-500 border-slate-200/70'
+                            : 'bg-blue-500/10 text-blue-500 border-blue-500/25'
                         }`}
                       >
-                        <PlayerName player={p} records={records} hideBadge={true} />
-                        <span className="text-[11px] bg-white/90 px-1.5 py-0.5 rounded-full text-slate-600">
+                        <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                        <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${darkMode ? 'bg-slate-900 text-slate-300' : 'bg-white/90 text-slate-600'}`}>
                           Lv.{calculateDynamicLevel(p, records, schedules, players)}
                         </span>
-                        {isAssigned && <span className="text-[11px] font-bold text-emerald-600">팀{p.record.team}</span>}
+                        {isAssigned && <span className="text-[11px] font-bold text-emerald-500">팀{p.record.team}</span>}
+                        {st?.late && <span className="text-[10px] font-bold text-rose-500">⏰</span>}
                       </div>
                     );
                   };
 
                   return (
                     <div className="space-y-4">
-                      <div className="flex flex-wrap items-center gap-2 text-xs bg-slate-100/80 px-3.5 py-2.5 rounded-2xl text-slate-600">
+                      <div className={`flex flex-wrap items-center gap-2 text-xs px-3.5 py-2.5 rounded-2xl ${darkMode ? 'bg-white/5 text-slate-300' : 'bg-slate-100/80 text-slate-600'}`}>
                         <span>스타즈 <strong>{starsPlayers.length}명</strong></span>
                         <span>·</span>
                         <span>일반 <strong>{regularPlayers.length}명</strong></span>
@@ -3138,13 +4159,13 @@ export default function FutsalCloudApp() {
                             <span>게스트 <strong>{guestPlayers.length}명</strong></span>
                           </>
                         )}
-                        <span className="ml-auto font-bold text-blue-600">총 {totalCount}명</span>
+                        <span className="ml-auto font-bold text-blue-500">총 {totalCount}명</span>
                       </div>
 
                       <div className="space-y-3.5">
                         {starsPlayers.length > 0 && (
                           <div>
-                            <h4 className="text-xs font-bold text-slate-500 mb-2 flex items-center gap-1">
+                            <h4 className={`text-xs font-bold ${theme.textSub} mb-2 flex items-center gap-1`}>
                               <Star size={12} className="text-blue-500" /> 스타즈
                             </h4>
                             <div className="flex flex-wrap gap-2">{starsPlayers.map(renderPlayerBadge)}</div>
@@ -3152,7 +4173,7 @@ export default function FutsalCloudApp() {
                         )}
                         {regularPlayers.length > 0 && (
                           <div>
-                            <h4 className="text-xs font-bold text-slate-500 mb-2 flex items-center gap-1">
+                            <h4 className={`text-xs font-bold ${theme.textSub} mb-2 flex items-center gap-1`}>
                               <Users size={12} /> 일반 회원
                             </h4>
                             <div className="flex flex-wrap gap-2">{regularPlayers.map(renderPlayerBadge)}</div>
@@ -3160,7 +4181,7 @@ export default function FutsalCloudApp() {
                         )}
                         {guestPlayers.length > 0 && (
                           <div>
-                            <h4 className="text-xs font-bold text-slate-500 mb-2 flex items-center gap-1">
+                            <h4 className={`text-xs font-bold ${theme.textSub} mb-2 flex items-center gap-1`}>
                               <UserPlus size={12} /> 게스트
                             </h4>
                             <div className="flex flex-wrap gap-2">{guestPlayers.map(renderPlayerBadge)}</div>
@@ -3174,200 +4195,210 @@ export default function FutsalCloudApp() {
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {(() => {
-                const maxTeamInDB = records
-                  .filter(r => r.date === selectedDate)
-                  .reduce((max, r) => Math.max(max, r.team || 0), 0);
-                const displayCount = Math.max(Number(teamCount) || 2, maxTeamInDB, 2);
+              {Array.from({ length: maxTeamsToday }).map((_, i) => {
+                const teamNo = i + 1;
+                const members = records.filter(r => r.date === selectedDate && r.team === teamNo);
+                const teamPlayers = members.map(r => players.find(p => p.id === r.player_id)).filter(Boolean);
 
-                return Array.from({ length: displayCount }).map((_, i) => {
-                  const teamNo = i + 1;
-                  const members = records.filter(r => r.date === selectedDate && r.team === teamNo);
-                  const teamPlayers = members.map(r => players.find(p => p.id === r.player_id)).filter(Boolean);
+                const avg = teamPlayers.length
+                  ? (teamPlayers.reduce((a, b) => a + calculateDynamicLevel(b, records, schedules, players), 0) / teamPlayers.length).toFixed(2)
+                  : 0;
+                const maleCount = teamPlayers.filter(p => p.gender === '남성').length;
+                const femaleCount = teamPlayers.filter(p => p.gender === '여성').length;
 
-                  const avg = teamPlayers.length
-                    ? (teamPlayers.reduce((a, b) => a + calculateDynamicLevel(b, records, schedules, players), 0) / teamPlayers.length).toFixed(2)
-                    : 0;
-                  const maleCount = teamPlayers.filter(p => p.gender === '남성').length;
-                  const femaleCount = teamPlayers.filter(p => p.gender === '여성').length;
-
-                  return (
-                    <Card
-                      key={teamNo}
-                      title={`TEAM ${teamNo}`}
-                      subtitle={`총 ${teamPlayers.length}명 (남 ${maleCount} · 여 ${femaleCount})`}
-                      action={
-                        <span className="text-xs font-bold bg-blue-500/10 text-blue-700 px-3 py-1 rounded-full tabular-nums">
-                          평균 Lv.{avg}
-                        </span>
-                      }
-                    >
-                      {members.length === 0 ? (
-                        <div className="text-center text-slate-400 text-sm py-8">배정된 팀원이 없습니다.</div>
-                      ) : (
-                        <div className="space-y-3">
-                          {members.map(record => {
-                            const p = players.find(pl => pl.id === record.player_id);
-                            if (!p) return null;
-                            return (
-                              <div key={record.id} className={`${GLASS_SUBCARD} p-3.5 flex flex-col gap-2.5`}>
-                                <div className="flex justify-between items-center gap-2">
-                                  <span className="font-bold flex items-center gap-2 text-sm">
-                                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${p.gender === '남성' ? 'bg-blue-500' : 'bg-pink-500'}`} />
-                                    <PlayerName player={p} records={records} hideBadge={true} />
-                                    <span className="text-xs text-slate-400 font-medium tabular-nums">
-                                      ({calculateDynamicLevel(p, records, schedules, players)})
-                                    </span>
+                return (
+                  <Card
+                    key={teamNo}
+                    title={`TEAM ${teamNo}`}
+                    subtitle={`총 ${teamPlayers.length}명 (남 ${maleCount} · 여 ${femaleCount})`}
+                    darkMode={darkMode}
+                    action={
+                      <span className="text-xs font-bold bg-blue-500/15 text-blue-500 px-3 py-1 rounded-full tabular-nums">
+                        평균 Lv.{avg}
+                      </span>
+                    }
+                  >
+                    {members.length === 0 ? (
+                      <div className="text-center text-slate-400 text-sm py-8">배정된 팀원이 없습니다.</div>
+                    ) : (
+                      <div className="space-y-3">
+                        {members.map(record => {
+                          const p = players.find(pl => pl.id === record.player_id);
+                          if (!p) return null;
+                          return (
+                            <div key={record.id} className={`${theme.subcard} p-3.5 flex flex-col gap-2.5`}>
+                              <div className="flex justify-between items-center gap-2">
+                                <span className="font-bold flex items-center gap-2 text-sm">
+                                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${p.gender === '남성' ? 'bg-blue-500' : 'bg-pink-500'}`} />
+                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                                  <span className="text-xs text-slate-400 font-medium tabular-nums">
+                                    ({calculateDynamicLevel(p, records, schedules, players)})
                                   </span>
-
-                                  {isAdmin && (
-                                    <button
-                                      onClick={() => setMovePlayerTarget({ p, teamNo: record.team })}
-                                      className="text-xs bg-white hover:bg-slate-100 border border-slate-200/80 text-slate-600 px-2.5 py-1 rounded-full flex items-center gap-1 font-semibold shrink-0 transition-colors"
-                                    >
-                                      <ArrowRightLeft size={11} /> 이동
-                                    </button>
-                                  )}
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div className="flex items-center bg-white border border-slate-200/80 rounded-xl px-3 py-1.5">
-                                    <span className="text-xs font-semibold text-slate-500 mr-2 shrink-0">골</span>
-                                    {isAdmin ? (
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        className="w-full text-center font-bold text-blue-600 outline-none tabular-nums"
-                                        value={record.goals}
-                                        onChange={e => updateStat(p.id, 'goals', e.target.value)}
-                                      />
-                                    ) : (
-                                      <span className="w-full text-center font-bold text-blue-600 tabular-nums">{record.goals}</span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center bg-white border border-slate-200/80 rounded-xl px-3 py-1.5">
-                                    <span className="text-xs font-semibold text-slate-500 mr-2 shrink-0">어시</span>
-                                    {isAdmin ? (
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        className="w-full text-center font-bold text-emerald-600 outline-none tabular-nums"
-                                        value={record.assists}
-                                        onChange={e => updateStat(p.id, 'assists', e.target.value)}
-                                      />
-                                    ) : (
-                                      <span className="w-full text-center font-bold text-emerald-600 tabular-nums">{record.assists}</span>
-                                    )}
-                                  </div>
-                                </div>
+                                </span>
 
                                 {isAdmin && (
-                                  <div className="bg-amber-50/75 border border-amber-200/70 rounded-xl p-2.5">
-                                    <div className="flex items-center justify-between mb-1.5">
-                                      <span className="text-[11px] font-bold text-amber-800">⭐ 오늘 활약도</span>
-                                      <span className="text-[10px] text-amber-600">3점=중립 · 재클릭 시 취소</span>
-                                    </div>
-                                    <div className="flex gap-1">
-                                      {[1, 2, 3, 4, 5].map(score => {
-                                        const selected = Number(record.performance_rating) === score;
-                                        return (
-                                          <button
-                                            key={score}
-                                            type="button"
-                                            onClick={() => updatePerformanceRating(p.id, selected ? null : score)}
-                                            title={score === 1 ? '아쉬움' : score === 2 ? '조금 아쉬움' : score === 3 ? '보통' : score === 4 ? '좋음' : '매우 좋음'}
-                                            className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                              selected
-                                                ? 'bg-amber-400 text-amber-950 shadow-sm'
-                                                : 'bg-white text-slate-500 border border-slate-200/70 hover:bg-amber-100/70'
-                                            }`}
-                                          >
-                                            {score}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
+                                  <button
+                                    onClick={() => setMovePlayerTarget({ p, teamNo: record.team })}
+                                    className={`text-xs border px-2.5 py-1 rounded-full flex items-center gap-1 font-semibold shrink-0 transition-colors ${
+                                      darkMode
+                                        ? 'bg-slate-900 border-white/15 text-slate-300 hover:bg-white/10'
+                                        : 'bg-white border-slate-200/80 text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    <ArrowRightLeft size={11} /> 이동
+                                  </button>
                                 )}
                               </div>
-                            );
-                          })}
-                        </div>
-                      )}
 
-                      {/* 포메이션 전술판 */}
-                      <div className="mt-5 pt-4 border-t border-slate-200/70">
-                        <div className="flex items-center justify-between mb-2">
-                          <p className="text-xs font-bold text-slate-600">📋 포메이션 전술판</p>
-                          <button
-                            onClick={() => setFormations(prev => ({ ...prev, [teamNo]: {} }))}
-                            className="text-[11px] font-semibold text-slate-400 hover:text-slate-700"
-                          >
-                            배치 초기화
-                          </button>
-                        </div>
-                        <div
-                          className="w-full h-48 sm:h-56 rounded-2xl relative overflow-hidden border border-white/80 shadow-inner"
-                          onDragOver={e => e.preventDefault()}
-                          onDrop={e => handleDrop(e, teamNo)}
-                          style={{
-                            backgroundImage: 'linear-gradient(to right, #15803d 50%, #16a34a 50%)',
-                            backgroundSize: '20% 100%'
-                          }}
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className={`flex items-center border rounded-xl px-3 py-1.5 ${
+                                  darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white border-slate-200/80'
+                                }`}>
+                                  <span className={`text-xs font-semibold ${theme.textSub} mr-2 shrink-0`}>골</span>
+                                  {isAdmin ? (
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="w-full text-center font-bold text-blue-500 bg-transparent outline-none tabular-nums"
+                                      value={record.goals}
+                                      onChange={e => updateStat(p.id, 'goals', e.target.value)}
+                                    />
+                                  ) : (
+                                    <span className="w-full text-center font-bold text-blue-500 tabular-nums">{record.goals}</span>
+                                  )}
+                                </div>
+                                <div className={`flex items-center border rounded-xl px-3 py-1.5 ${
+                                  darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white border-slate-200/80'
+                                }`}>
+                                  <span className={`text-xs font-semibold ${theme.textSub} mr-2 shrink-0`}>어시</span>
+                                  {isAdmin ? (
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="w-full text-center font-bold text-emerald-500 bg-transparent outline-none tabular-nums"
+                                      value={record.assists}
+                                      onChange={e => updateStat(p.id, 'assists', e.target.value)}
+                                    />
+                                  ) : (
+                                    <span className="w-full text-center font-bold text-emerald-500 tabular-nums">{record.assists}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isAdmin && (
+                                <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5">
+                                  <div className="flex items-center justify-between mb-1.5">
+                                    <span className="text-[11px] font-bold text-amber-500">⭐ 오늘 활약도</span>
+                                    <span className="text-[10px] text-amber-500/80">3점=중립 · 재클릭 시 취소</span>
+                                  </div>
+                                  <div className="flex gap-1">
+                                    {[1, 2, 3, 4, 5].map(score => {
+                                      const selected = Number(record.performance_rating) === score;
+                                      return (
+                                        <button
+                                          key={score}
+                                          type="button"
+                                          onClick={() => updatePerformanceRating(p.id, selected ? null : score)}
+                                          title={score === 1 ? '아쉬움' : score === 2 ? '조금 아쉬움' : score === 3 ? '보통' : score === 4 ? '좋음' : '매우 좋음'}
+                                          className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                            selected
+                                              ? 'bg-amber-400 text-amber-950 shadow-sm'
+                                              : darkMode
+                                                ? 'bg-slate-900/80 text-slate-300 border border-white/10 hover:bg-amber-500/20'
+                                                : 'bg-white text-slate-500 border border-slate-200/70 hover:bg-amber-100/70'
+                                          }`}
+                                        >
+                                          {score}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* 포메이션 전술판 */}
+                    <div className={`mt-5 pt-4 border-t ${theme.divider}`}>
+                      <div className="flex items-center justify-between mb-2">
+                        <p className={`text-xs font-bold ${theme.textSub}`}>📋 포메이션 전술판</p>
+                        <button
+                          onClick={() => setFormations(prev => ({ ...prev, [teamNo]: {} }))}
+                          className="text-[11px] font-semibold text-slate-400 hover:text-blue-500"
                         >
-                          <div className="absolute top-0 bottom-0 left-1/2 w-0.5 bg-white/50 -translate-x-1/2 pointer-events-none" />
-                          <div className="absolute top-1/2 left-1/2 w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/50 rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
-                          <div className="absolute top-1/2 left-0 w-8 sm:w-10 h-20 sm:h-28 border-2 border-white/50 -translate-y-1/2 border-l-0 pointer-events-none" />
-                          <div className="absolute top-1/2 right-0 w-8 sm:w-10 h-20 sm:h-28 border-2 border-white/50 -translate-y-1/2 border-r-0 pointer-events-none" />
+                          배치 초기화
+                        </button>
+                      </div>
+                      <div
+                        className="w-full h-48 sm:h-56 rounded-2xl relative overflow-hidden border border-white/40 shadow-inner"
+                        onDragOver={e => e.preventDefault()}
+                        onDrop={e => handleDrop(e, teamNo)}
+                        style={{
+                          backgroundImage: 'linear-gradient(to right, #15803d 50%, #16a34a 50%)',
+                          backgroundSize: '20% 100%'
+                        }}
+                      >
+                        <div className="absolute top-0 bottom-0 left-1/2 w-0.5 bg-white/50 -translate-x-1/2 pointer-events-none" />
+                        <div className="absolute top-1/2 left-1/2 w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/50 rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
+                        <div className="absolute top-1/2 left-0 w-8 sm:w-10 h-20 sm:h-28 border-2 border-white/50 -translate-y-1/2 border-l-0 pointer-events-none" />
+                        <div className="absolute top-1/2 right-0 w-8 sm:w-10 h-20 sm:h-28 border-2 border-white/50 -translate-y-1/2 border-r-0 pointer-events-none" />
 
-                          {members.map(record => {
+                        {members.map(record => {
+                          const p = players.find(pl => pl.id === record.player_id);
+                          if (!p) return null;
+                          const pos = formations[teamNo]?.[p.id];
+                          if (!pos) return null;
+                          return (
+                            <div
+                              key={p.id}
+                              draggable
+                              onDragStart={e => handleDragStart(e, p.id, teamNo)}
+                              className="absolute w-9 h-9 bg-slate-900/90 backdrop-blur-md text-white text-[11px] font-bold rounded-full flex items-center justify-center border-2 border-white shadow-lg cursor-grab transform -translate-x-1/2 -translate-y-1/2 z-10 hover:scale-110 transition-transform"
+                              style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                              title={p.name}
+                            >
+                              {p.name.slice(0, 2)}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className={`flex flex-wrap gap-1.5 mt-2.5 min-h-[38px] p-2 rounded-2xl border border-dashed ${
+                        darkMode ? 'bg-white/5 border-white/15' : 'bg-slate-50/90 border-slate-300/80'
+                      }`}>
+                        {members
+                          .filter(record => {
                             const p = players.find(pl => pl.id === record.player_id);
-                            if (!p) return null;
-                            const pos = formations[teamNo]?.[p.id];
-                            if (!pos) return null;
+                            return p && !formations[teamNo]?.[p.id];
+                          })
+                          .map(record => {
+                            const p = players.find(pl => pl.id === record.player_id);
                             return (
                               <div
                                 key={p.id}
                                 draggable
                                 onDragStart={e => handleDragStart(e, p.id, teamNo)}
-                                className="absolute w-9 h-9 bg-slate-900/90 backdrop-blur-md text-white text-[11px] font-bold rounded-full flex items-center justify-center border-2 border-white shadow-lg cursor-grab transform -translate-x-1/2 -translate-y-1/2 z-10 hover:scale-110 transition-transform"
-                                style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-                                title={p.name}
+                                className={`px-2.5 py-1 border rounded-full text-xs font-bold cursor-grab shadow-sm ${
+                                  darkMode
+                                    ? 'bg-slate-900 border-blue-400/40 text-blue-300'
+                                    : 'bg-white border-blue-200 text-blue-700 hover:bg-blue-50'
+                                }`}
                               >
-                                {p.name.slice(0, 2)}
+                                {p.name}
                               </div>
                             );
                           })}
-                        </div>
-
-                        <div className="flex flex-wrap gap-1.5 mt-2.5 min-h-[38px] p-2 bg-slate-50/90 rounded-2xl border border-dashed border-slate-300/80">
-                          {members
-                            .filter(record => {
-                              const p = players.find(pl => pl.id === record.player_id);
-                              return p && !formations[teamNo]?.[p.id];
-                            })
-                            .map(record => {
-                              const p = players.find(pl => pl.id === record.player_id);
-                              return (
-                                <div
-                                  key={p.id}
-                                  draggable
-                                  onDragStart={e => handleDragStart(e, p.id, teamNo)}
-                                  className="px-2.5 py-1 bg-white border border-blue-200 rounded-full text-xs font-bold cursor-grab shadow-sm hover:bg-blue-50 text-blue-700"
-                                >
-                                  {p.name}
-                                </div>
-                              );
-                            })}
-                          {members.length > 0 && members.every(r => formations[teamNo]?.[r.player_id]) && (
-                            <span className="text-xs text-slate-400 m-auto">모든 선수가 배치되었습니다.</span>
-                          )}
-                        </div>
+                        {members.length > 0 && members.every(r => formations[teamNo]?.[r.player_id]) && (
+                          <span className="text-xs text-slate-400 m-auto">모든 선수가 배치되었습니다.</span>
+                        )}
                       </div>
-                    </Card>
-                  );
-                });
-              })()}
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           </div>
         )}
@@ -3376,7 +4407,9 @@ export default function FutsalCloudApp() {
         {activeTab === 'scoreboard' && (
           <div className="space-y-4">
             <div className="flex justify-center">
-              <div className="inline-flex bg-white/75 backdrop-blur-xl border border-white/80 p-1 rounded-full shadow-sm">
+              <div className={`inline-flex backdrop-blur-xl border p-1 rounded-full shadow-sm ${
+                darkMode ? 'bg-slate-900/75 border-white/15' : 'bg-white/75 border-white/80'
+              }`}>
                 {[
                   { id: 'all', label: '전체 보기' },
                   { id: '남성', label: '남성 랭킹' },
@@ -3387,8 +4420,8 @@ export default function FutsalCloudApp() {
                     onClick={() => setRankingGenderFilter(opt.id)}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${
                       rankingGenderFilter === opt.id
-                        ? 'bg-slate-900 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? darkMode ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-900 text-white shadow-sm'
+                        : theme.textSub
                     }`}
                   >
                     {opt.label}
@@ -3426,70 +4459,70 @@ export default function FutsalCloudApp() {
           </div>
         )}
 
-        {/* --- 6. 통계 탭 --- */}
+        {/* --- 6. 통계 탭 (베스트 콤비 TOP 5 포함) --- */}
         {activeTab === 'statistics' && (
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className={`${GLASS_CARD} p-5 flex items-center justify-between`}>
+              <div className={`${theme.card} p-5 flex items-center justify-between`}>
                 <div>
-                  <p className="text-slate-500 text-xs font-semibold">진행된 총 경기수</p>
-                  <p className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{totalMatchCount}<span className="text-base font-bold text-slate-500 ml-0.5">회</span></p>
+                  <p className={`${theme.textSub} text-xs font-semibold`}>진행된 총 경기수</p>
+                  <p className={`text-3xl font-black ${theme.textTitle} mt-1 tabular-nums`}>{totalMatchCount}<span className="text-base font-bold text-slate-400 ml-0.5">회</span></p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-600 flex items-center justify-center">
+                <div className="w-12 h-12 rounded-2xl bg-blue-500/15 text-blue-500 flex items-center justify-center">
                   <Calendar size={22} />
                 </div>
               </div>
-              <div className={`${GLASS_CARD} p-5 flex items-center justify-between`}>
+              <div className={`${theme.card} p-5 flex items-center justify-between`}>
                 <div>
-                  <p className="text-slate-500 text-xs font-semibold">정식 회원 수</p>
-                  <p className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{players.filter(p => p.group !== '게스트').length}<span className="text-base font-bold text-slate-500 ml-0.5">명</span></p>
+                  <p className={`${theme.textSub} text-xs font-semibold`}>정식 회원 수</p>
+                  <p className={`text-3xl font-black ${theme.textTitle} mt-1 tabular-nums`}>{players.filter(p => p.group !== '게스트').length}<span className="text-base font-bold text-slate-400 ml-0.5">명</span></p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
                   <Users size={22} />
                 </div>
               </div>
-              <div className={`${GLASS_CARD} p-5 flex items-center justify-between`}>
+              <div className={`${theme.card} p-5 flex items-center justify-between`}>
                 <div>
-                  <p className="text-slate-500 text-xs font-semibold">누적 총 득점</p>
-                  <p className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{records.reduce((acc, cur) => acc + cur.goals, 0)}<span className="text-base font-bold text-slate-500 ml-0.5">골</span></p>
+                  <p className={`${theme.textSub} text-xs font-semibold`}>누적 총 득점</p>
+                  <p className={`text-3xl font-black ${theme.textTitle} mt-1 tabular-nums`}>{records.reduce((acc, cur) => acc + cur.goals, 0)}<span className="text-base font-bold text-slate-400 ml-0.5">골</span></p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-600 flex items-center justify-center">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
                   <Activity size={22} />
                 </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <Card title={<><TrendingUp size={18} className="text-blue-600" /> 최근 경기 참석 트렌드</>} subtitle="최근 10경기 기준">
+              <Card title={<><TrendingUp size={18} className="text-blue-500" /> 최근 경기 참석 트렌드</>} subtitle="최근 10경기 기준" darkMode={darkMode}>
                 <div className="h-[220px] md:h-[270px] w-full mt-2">
                   {attendanceTrendData.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-slate-400 text-sm">데이터가 없습니다.</div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={attendanceTrendData} margin={{ top: 16, right: 8, left: -24, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                        <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} axisLine={false} tickLine={false} />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={darkMode ? '#334155' : '#e2e8f0'} />
+                        <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                        <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} allowDecimals={false} axisLine={false} tickLine={false} />
                         <Tooltip
-                          cursor={{ fill: 'rgba(59,130,246,0.06)' }}
+                          cursor={{ fill: 'rgba(59,130,246,0.08)' }}
                           contentStyle={{
                             borderRadius: '14px',
-                            border: '1px solid rgba(255,255,255,0.8)',
-                            backgroundColor: 'rgba(255,255,255,0.92)',
-                            boxShadow: '0 8px 24px rgba(15,23,42,0.1)'
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            backgroundColor: darkMode ? 'rgba(15,23,42,0.95)' : 'rgba(255,255,255,0.95)',
+                            color: darkMode ? '#f8fafc' : '#0f172a'
                           }}
                         />
-                        <Bar dataKey="참석 인원" fill="#2563EB" radius={[10, 10, 4, 4]} barSize={26} />
+                        <Bar dataKey="참석 인원" fill="#3B82F6" radius={[10, 10, 4, 4]} barSize={26} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
                 </div>
               </Card>
 
-              <Card title={<><PieChartIcon size={18} className="text-indigo-600" /> 회원 구성 비율</>}>
+              <Card title={<><PieChartIcon size={18} className="text-indigo-500" /> 회원 구성 비율</>} darkMode={darkMode}>
                 <div className="w-full grid grid-cols-1 sm:grid-cols-3 gap-4 py-2">
                   <div className="flex flex-col items-center justify-center relative h-[210px] w-full">
-                    <p className="text-xs font-bold text-slate-500 mb-1">회원 등급</p>
+                    <p className={`text-xs font-bold ${theme.textSub} mb-1`}>회원 등급</p>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie data={groupPieData} innerRadius={36} outerRadius={56} paddingAngle={5} dataKey="value" stroke="none">
@@ -3504,7 +4537,7 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className="flex flex-col items-center justify-center relative h-[210px] w-full">
-                    <p className="text-xs font-bold text-slate-500 mb-1">성비 (정식회원)</p>
+                    <p className={`text-xs font-bold ${theme.textSub} mb-1`}>성비 (정식회원)</p>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie data={genderPieData} innerRadius={36} outerRadius={56} paddingAngle={5} dataKey="value" stroke="none">
@@ -3518,7 +4551,7 @@ export default function FutsalCloudApp() {
                   </div>
 
                   <div className="flex flex-col items-center justify-center relative h-[210px] w-full">
-                    <p className="text-xs font-bold text-slate-500 mb-1">스타즈 유형</p>
+                    <p className={`text-xs font-bold ${theme.textSub} mb-1`}>스타즈 유형</p>
                     {starsTypePieData.length > 0 ? (
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
@@ -3537,48 +4570,190 @@ export default function FutsalCloudApp() {
                 </div>
               </Card>
             </div>
+
+            {/* 환상의 콤비 TOP 5 */}
+            <Card title={<><Sparkles size={18} className="text-amber-500" /> 총총 FC 환상의 콤비 TOP 5</>} subtitle="같은 팀 2경기 이상 출전 조합의 경기당 합작 공격포인트 순위" darkMode={darkMode}>
+              {clubTopCombos.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {clubTopCombos.map((combo, idx) => (
+                    <div key={`${combo.p1.id}-${combo.p2.id}`} className={`${theme.subcard} p-4 flex items-center justify-between gap-3`}>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className={`w-5 h-5 rounded-full text-[11px] font-black flex items-center justify-center ${
+                            idx === 0 ? 'bg-amber-400 text-amber-950' : 'bg-blue-500/15 text-blue-500'
+                          }`}>
+                            {idx + 1}
+                          </span>
+                          <span className={`font-extrabold text-sm ${theme.textTitle} truncate`}>
+                            {combo.p1.name} 🤝 {combo.p2.name}
+                          </span>
+                        </div>
+                        <p className={`text-xs ${theme.textSub}`}>
+                          같은 팀 {combo.sharedGames}경기 · 합작 {combo.combinedPoints}공포
+                        </p>
+                      </div>
+                      <span className="text-xs font-extrabold bg-blue-500/15 text-blue-500 px-2.5 py-1 rounded-full shrink-0 tabular-nums">
+                        {combo.avgPoints}/경기
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-center text-sm text-slate-400 py-6">같은 팀 2경기 이상 함께 뛴 조합이 쌓이면 자동으로 표시됩니다.</p>
+              )}
+            </Card>
           </div>
         )}
       </main>
 
+      {/* --- 전광판 실시간 득점자 선택 바텀시트 --- */}
+      {liveGoalModal.open && (() => {
+        const teamMembers = records
+          .filter(r => r.date === selectedDate && Number(r.team) === Number(liveGoalModal.teamNo))
+          .map(r => players.find(p => p.id === r.player_id))
+          .filter(Boolean);
+
+        return (
+          <div className={`${theme.modalBackdrop} z-[95]`}>
+            <div className={`${theme.modalSheet} w-full max-w-md max-h-[85vh]`}>
+              <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+              <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
+                <div>
+                  <h2 className={`text-base font-extrabold ${theme.textTitle}`}>
+                    ⚽ TEAM {liveGoalModal.teamNo} 득점 기록
+                  </h2>
+                  <p className={`text-xs ${theme.textSub}`}>득점자와 도움자를 선택하면 DB에 즉시 반영됩니다</p>
+                </div>
+                <button
+                  onClick={() => setLiveGoalModal({ open: false, slot: 1, teamNo: 1 })}
+                  className={theme.closeBtn}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-5">
+                <div>
+                  <p className="text-xs font-bold text-blue-500 mb-2">1. 득점자 선택 (필수)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {teamMembers.map(p => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setLiveScorerId(p.id);
+                          if (liveAssisterId === p.id) setLiveAssisterId('');
+                        }}
+                        className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
+                          liveScorerId === p.id
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                            : darkMode ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-bold text-emerald-500 mb-2">2. 어시스트 선택 (선택사항)</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLiveAssisterId('')}
+                      className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
+                        liveAssisterId === ''
+                          ? 'bg-slate-600 text-white border-slate-600'
+                          : darkMode ? 'bg-white/5 border-white/15 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      어시 없음
+                    </button>
+                    {teamMembers
+                      .filter(p => p.id !== liveScorerId)
+                      .map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setLiveAssisterId(p.id)}
+                          className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
+                            liveAssisterId === p.id
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              : darkMode ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {p.name}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className={`p-4 border-t ${theme.divider} flex gap-2`}>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmLiveGoal(true)}
+                  className={`flex-1 py-3 rounded-2xl text-xs font-bold ${
+                    darkMode ? 'bg-white/10 text-slate-200 hover:bg-white/15' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  점수만 +1
+                </button>
+                <button
+                  type="button"
+                  disabled={!liveScorerId}
+                  onClick={() => handleConfirmLiveGoal(false)}
+                  className={`flex-[2] py-3 rounded-2xl text-xs font-bold text-white shadow-sm transition-all ${
+                    liveScorerId ? 'bg-blue-600 hover:bg-blue-700' : 'bg-blue-400/50 cursor-not-allowed'
+                  }`}
+                >
+                  득점 기록 반영 (+1)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* --- 각종 모달 (One UI 바텀시트 × Liquid Glass) --- */}
       {starsModalConfig.isOpen && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[100]`}>
-          <div className={`${GLASS_MODAL_SHEET} w-full max-w-sm`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+        <div className={`${theme.modalBackdrop} z-[100]`}>
+          <div className={`${theme.modalSheet} w-full max-w-sm`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
+              <h2 className={`text-base font-bold ${theme.textTitle} flex items-center gap-2`}>
                 <Star size={18} className="fill-blue-500 text-blue-500" /> 스타즈 가입유형 설정
               </h2>
-              <button onClick={closeStarsModal} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+              <button onClick={closeStarsModal} className={theme.closeBtn}>
                 <X size={18} />
               </button>
             </div>
             <div className="p-6 space-y-5">
-              <div className="flex gap-1.5 p-1 bg-slate-100 rounded-2xl">
-                <label className={`flex-1 text-center py-2.5 rounded-xl cursor-pointer font-bold text-xs transition-all ${starsModalData.option === '연납형' ? 'bg-white shadow-sm text-blue-700' : 'text-slate-500'}`}>
+              <div className={`flex gap-1.5 p-1 rounded-2xl ${darkMode ? 'bg-white/10' : 'bg-slate-100'}`}>
+                <label className={`flex-1 text-center py-2.5 rounded-xl cursor-pointer font-bold text-xs transition-all ${starsModalData.option === '연납형' ? (darkMode ? 'bg-blue-600 text-white' : 'bg-white shadow-sm text-blue-700') : theme.textSub}`}>
                   <input type="radio" name="starsOption" value="연납형" className="hidden" checked={starsModalData.option === '연납형'} onChange={e => setStarsModalData({ ...starsModalData, option: e.target.value })} />
                   연납형 (12만원)
                 </label>
-                <label className={`flex-1 text-center py-2.5 rounded-xl cursor-pointer font-bold text-xs transition-all ${starsModalData.option === '반납형' ? 'bg-white shadow-sm text-blue-700' : 'text-slate-500'}`}>
+                <label className={`flex-1 text-center py-2.5 rounded-xl cursor-pointer font-bold text-xs transition-all ${starsModalData.option === '반납형' ? (darkMode ? 'bg-blue-600 text-white' : 'bg-white shadow-sm text-blue-700') : theme.textSub}`}>
                   <input type="radio" name="starsOption" value="반납형" className="hidden" checked={starsModalData.option === '반납형'} onChange={e => setStarsModalData({ ...starsModalData, option: e.target.value })} />
                   반납형 (6만원)
                 </label>
               </div>
               {starsModalData.option === '반납형' && (
-                <div className="bg-blue-50/75 p-4 rounded-2xl border border-blue-200/60">
-                  <label className="block text-xs font-bold mb-2 text-blue-900">기준 날짜 선택</label>
+                <div className="bg-blue-500/10 p-4 rounded-2xl border border-blue-500/20">
+                  <label className="block text-xs font-bold mb-2 text-blue-500">기준 날짜 선택</label>
                   <input
                     type="date"
-                    className={`${GLASS_INPUT} w-full`}
+                    className={`${theme.input} w-full`}
                     value={starsModalData.startDate}
                     onChange={e => setStarsModalData({ ...starsModalData, startDate: e.target.value })}
                   />
                 </div>
               )}
             </div>
-            <div className="px-6 py-4 bg-slate-50/70 border-t border-slate-200/60 flex gap-2.5">
-              <button onClick={closeStarsModal} className="flex-1 py-3 bg-white border border-slate-200 rounded-2xl text-slate-700 font-bold text-sm">
+            <div className={`px-6 py-4 border-t ${theme.divider} flex gap-2.5`}>
+              <button onClick={closeStarsModal} className={`flex-1 py-3 border rounded-2xl font-bold text-sm ${darkMode ? 'bg-white/10 border-white/10 text-slate-200' : 'bg-white border-slate-200 text-slate-700'}`}>
                 취소
               </button>
               <button onClick={confirmStarsModal} className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-sm shadow-sm">
@@ -3590,28 +4765,28 @@ export default function FutsalCloudApp() {
       )}
 
       {showShareModal && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[100]`}>
-          <div className={`${GLASS_MODAL_SHEET} w-full max-w-md max-h-[90vh]`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center shrink-0">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+        <div className={`${theme.modalBackdrop} z-[100]`}>
+          <div className={`${theme.modalSheet} w-full max-w-md max-h-[90vh]`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center shrink-0`}>
+              <h2 className={`text-base font-bold ${theme.textTitle} flex items-center gap-2`}>
                 <span className="w-7 h-7 rounded-full bg-[#FEE500] text-[#191919] flex items-center justify-center">
                   <MessageCircle size={15} className="fill-current" />
                 </span>
                 투표 공유 템플릿 선택
               </h2>
-              <button onClick={() => setShowShareModal(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+              <button onClick={() => setShowShareModal(false)} className={theme.closeBtn}>
                 <X size={18} />
               </button>
             </div>
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
-              <div className="flex gap-1.5 p-1 bg-slate-100 rounded-2xl">
+              <div className={`flex gap-1.5 p-1 rounded-2xl ${darkMode ? 'bg-white/10' : 'bg-slate-100'}`}>
                 {['기본형', '게스트용', '커스텀'].map(type => (
                   <button
                     key={type}
                     onClick={() => setShareTemplate(type)}
                     className={`flex-1 py-2 rounded-xl font-bold text-xs transition-all ${
-                      shareTemplate === type ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                      shareTemplate === type ? (darkMode ? 'bg-blue-600 text-white' : 'bg-white text-blue-700 shadow-sm') : theme.textSub
                     }`}
                   >
                     {type}
@@ -3620,30 +4795,30 @@ export default function FutsalCloudApp() {
               </div>
 
               {shareTemplate === '커스텀' && (
-                <div className="bg-indigo-50/75 border border-indigo-200/70 p-4 rounded-2xl">
-                  <label className="block text-xs font-bold text-indigo-900 mb-2">✏️ 커스텀 공지 제목</label>
+                <div className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-2xl">
+                  <label className="block text-xs font-bold text-indigo-500 mb-2">✏️ 커스텀 공지 제목</label>
                   <input
                     type="text"
                     value={customShareTitle}
                     onChange={e => setCustomShareTitle(e.target.value)}
                     placeholder="예: 총총 FC × OO대학교 친선전 안내‼️"
                     maxLength={60}
-                    className={`${GLASS_INPUT} w-full font-semibold`}
+                    className={`${theme.input} w-full font-semibold`}
                   />
-                  <p className="text-[11px] text-indigo-500 mt-1.5">
+                  <p className="text-[11px] text-indigo-400 mt-1.5">
                     제목만 바뀌며 날짜, 장소, 투표 대상, 참가비, 마감시간은 기본형과 동일하게 적용됩니다.
                   </p>
                 </div>
               )}
 
-              <div className={`${GLASS_SUBCARD} p-4`}>
+              <div className={`${theme.subcard} p-4`}>
                 <span className="text-[11px] font-bold text-slate-400 mb-2 block">미리보기</span>
-                <pre className="text-xs sm:text-sm text-slate-800 whitespace-pre-wrap font-sans leading-relaxed">
+                <pre className={`text-xs sm:text-sm ${theme.textTitle} whitespace-pre-wrap font-sans leading-relaxed`}>
                   {getShareText(shareTemplate)}
                 </pre>
               </div>
             </div>
-            <div className="p-4 bg-slate-50/70 border-t border-slate-200/60 shrink-0">
+            <div className={`p-4 border-t ${theme.divider} shrink-0`}>
               <button
                 onClick={executeKakaoShare}
                 className="w-full py-3.5 bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] rounded-2xl font-bold text-sm shadow-sm flex justify-center items-center gap-2"
@@ -3656,24 +4831,24 @@ export default function FutsalCloudApp() {
       )}
 
       {showGuestModal && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[80]`}>
-          <form onSubmit={handleAddGuest} className={`${GLASS_MODAL_SHEET} w-full max-w-sm`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <UserPlus size={18} className="text-emerald-600" /> 당일 게스트 1초 추가
+        <div className={`${theme.modalBackdrop} z-[80]`}>
+          <form onSubmit={handleAddGuest} className={`${theme.modalSheet} w-full max-w-sm`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
+              <h2 className={`text-base font-bold ${theme.textTitle} flex items-center gap-2`}>
+                <UserPlus size={18} className="text-emerald-500" /> 당일 게스트 1초 추가
               </h2>
-              <button type="button" onClick={() => setShowGuestModal(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+              <button type="button" onClick={() => setShowGuestModal(false)} className={theme.closeBtn}>
                 <X size={18} />
               </button>
             </div>
             <div className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-bold mb-1.5 text-slate-600">이름 <span className="text-rose-500">*</span></label>
+                <label className={`block text-xs font-bold mb-1.5 ${theme.textSub}`}>이름 <span className="text-rose-500">*</span></label>
                 <input
                   required
                   type="text"
-                  className={`${GLASS_INPUT} w-full`}
+                  className={`${theme.input} w-full`}
                   placeholder="예: 홍길동"
                   value={guestForm.name}
                   onChange={e => setGuestForm({ ...guestForm, name: e.target.value })}
@@ -3681,9 +4856,9 @@ export default function FutsalCloudApp() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold mb-1.5 text-slate-600">성별</label>
+                  <label className={`block text-xs font-bold mb-1.5 ${theme.textSub}`}>성별</label>
                   <select
-                    className={`${GLASS_INPUT} w-full`}
+                    className={`${theme.input} w-full`}
                     value={guestForm.gender}
                     onChange={e => setGuestForm({ ...guestForm, gender: e.target.value })}
                   >
@@ -3692,21 +4867,21 @@ export default function FutsalCloudApp() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1.5 text-slate-600">기본 실력 (1~10)</label>
+                  <label className={`block text-xs font-bold mb-1.5 ${theme.textSub}`}>기본 실력 (1~10)</label>
                   <input
                     type="number"
                     min="1"
                     max="10"
-                    className={`${GLASS_INPUT} w-full text-center font-bold`}
+                    className={`${theme.input} w-full text-center font-bold`}
                     value={guestForm.level}
                     onChange={e => setGuestForm({ ...guestForm, level: Number(e.target.value) })}
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1.5 text-blue-700">누가 초대했나요?</label>
+                <label className="block text-xs font-bold mb-1.5 text-blue-500">누가 초대했나요?</label>
                 <select
-                  className={`${GLASS_INPUT} w-full font-semibold bg-blue-50/70 border-blue-200 text-blue-900`}
+                  className={`${theme.input} w-full font-semibold`}
                   value={guestForm.inviter}
                   onChange={e => setGuestForm({ ...guestForm, inviter: e.target.value })}
                 >
@@ -3720,7 +4895,7 @@ export default function FutsalCloudApp() {
                 </select>
               </div>
             </div>
-            <div className="p-4 border-t border-slate-200/60 bg-slate-50/70">
+            <div className={`p-4 border-t ${theme.divider}`}>
               <button
                 type="submit"
                 disabled={loading}
@@ -3734,37 +4909,33 @@ export default function FutsalCloudApp() {
       )}
 
       {showVoteModal && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[60]`}>
-          <div className={`${GLASS_MODAL_SHEET} w-full max-w-md max-h-[90vh]`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center shrink-0">
+        <div className={`${theme.modalBackdrop} z-[60]`}>
+          <div className={`${theme.modalSheet} w-full max-w-md max-h-[90vh]`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center shrink-0`}>
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
-                  <Calendar size={18} className="text-blue-600" /> {selectedDate} 투표
+                <h2 className={`text-lg font-extrabold ${theme.textTitle} flex items-center gap-2`}>
+                  <Calendar size={18} className="text-blue-500" /> {selectedDate} 투표
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">본인 이름을 누르면 즉시 저장됩니다</p>
+                <p className={`text-[11px] ${theme.textSub} mt-0.5`}>본인 이름을 누르면 즉시 저장됩니다</p>
               </div>
-              <button
-                onClick={() => setShowVoteModal(false)}
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200/80 flex items-center justify-center text-slate-600"
-              >
+              <button onClick={() => setShowVoteModal(false)} className={theme.closeBtn}>
                 <X size={18} />
               </button>
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              <div className="bg-blue-50/75 border border-blue-200/60 px-4 py-3 rounded-2xl text-xs space-y-1 text-slate-700">
+              <div className="bg-blue-500/10 border border-blue-500/20 px-4 py-3 rounded-2xl text-xs space-y-1">
                 <p>🏟️ <b>장소:</b> <span className="whitespace-pre-line">{matchLocation.trim() || '미정'}</span></p>
-                <p className="text-indigo-700 font-bold">👥 투표 대상: {getVoteTargetLabel()}</p>
+                <p className="text-indigo-500 font-bold">👥 투표 대상: {getVoteTargetLabel()}</p>
               </div>
 
               {hasParty && (
-                <div className="bg-purple-50/80 border border-purple-200/60 px-4 py-2.5 rounded-2xl text-center">
-                  <p className="text-xs text-purple-800 font-bold">🍻 오늘 뒷풀이가 있어요! 참석 시 🍺 버튼을 눌러주세요.</p>
+                <div className="bg-purple-500/10 border border-purple-500/20 px-4 py-2.5 rounded-2xl text-center">
+                  <p className="text-xs text-purple-500 font-bold">🍻 오늘 뒷풀이가 있어요! 참석 시 🍺 버튼을 눌러주세요.</p>
                 </div>
               )}
 
-              {/* 이름 빠른 검색 */}
               <div className="relative">
                 <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -3772,7 +4943,7 @@ export default function FutsalCloudApp() {
                   placeholder="내 이름 빠르게 찾기..."
                   value={voteSearch}
                   onChange={e => setVoteSearch(e.target.value)}
-                  className={`${GLASS_INPUT} w-full pl-9 py-2.5 rounded-full text-xs`}
+                  className={`${theme.input} w-full pl-9 py-2.5 rounded-full text-xs`}
                 />
               </div>
 
@@ -3787,7 +4958,7 @@ export default function FutsalCloudApp() {
                   return (
                     <div key={gender} className={`space-y-2 ${genderBlocked ? 'opacity-60' : ''}`}>
                       <div className="flex items-center justify-between px-1">
-                        <span className="text-xs font-bold text-slate-600">{gender}</span>
+                        <span className={`text-xs font-bold ${theme.textSub}`}>{gender}</span>
                         {genderBlocked && <span className="text-[11px] font-semibold text-slate-400">🔒 투표 제한</span>}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -3801,21 +4972,21 @@ export default function FutsalCloudApp() {
                                 onClick={() => canClick && handleToggleAttendance(p.id)}
                                 className={`flex-1 min-w-0 px-3 flex justify-between items-center rounded-2xl border transition-all duration-200 ${
                                   isChecked
-                                    ? 'bg-blue-500/10 border-blue-400/80 shadow-sm cursor-pointer'
+                                    ? 'bg-blue-500/15 border-blue-500/60 shadow-sm cursor-pointer'
                                     : genderBlocked
-                                      ? 'bg-slate-100 border-slate-200/70 text-slate-400 cursor-not-allowed'
-                                      : 'bg-white/90 hover:bg-white border-slate-200/80 cursor-pointer'
+                                      ? darkMode ? 'bg-white/5 border-white/5 text-slate-500 cursor-not-allowed' : 'bg-slate-100 border-slate-200/70 text-slate-400 cursor-not-allowed'
+                                      : darkMode ? 'bg-white/5 hover:bg-white/10 border-white/10 cursor-pointer' : 'bg-white/90 hover:bg-white border-slate-200/80 cursor-pointer'
                                 }`}
                               >
                                 <div className="truncate pr-1 text-sm">
-                                  <PlayerName player={p} records={records} hideBadge={true} />
+                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
                                 </div>
                                 {genderBlocked && !isChecked ? (
                                   <Lock size={13} className="text-slate-400 shrink-0" />
                                 ) : (
                                   <div
                                     className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                                      isChecked ? 'bg-blue-600 text-white' : 'border border-slate-300'
+                                      isChecked ? 'bg-blue-600 text-white' : 'border border-slate-400/60'
                                     }`}
                                   >
                                     {isChecked && <Check size={12} />}
@@ -3832,7 +5003,7 @@ export default function FutsalCloudApp() {
                                     className={`w-full flex flex-col items-center justify-center rounded-2xl border transition-colors ${
                                       isPartyChecked
                                         ? 'bg-amber-400 border-amber-500 text-amber-950 shadow-inner'
-                                        : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200/70'
+                                        : darkMode ? 'bg-white/10 border-white/15 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-500'
                                     }`}
                                   >
                                     <span className="text-[9px] font-bold leading-none mb-0.5">뒷풀이</span>
@@ -3851,13 +5022,13 @@ export default function FutsalCloudApp() {
             </div>
 
             {hasParty && (
-              <div className="px-5 py-3.5 border-t border-purple-200/60 bg-purple-50/70 shrink-0">
-                <p className="text-xs font-bold text-purple-800 mb-2">🍻 뒷풀이만 참석하는 인원 (경기 X)</p>
+              <div className="px-5 py-3.5 border-t border-purple-500/20 bg-purple-500/10 shrink-0">
+                <p className="text-xs font-bold text-purple-500 mb-2">🍻 뒷풀이만 참석하는 인원 (경기 X)</p>
                 <div className="flex gap-2 mb-2">
                   <input
                     type="text"
                     placeholder="이름 입력 (예: 홍길동)"
-                    className={`${GLASS_INPUT} flex-1 py-2 text-xs`}
+                    className={`${theme.input} flex-1 py-2 text-xs`}
                     value={partyGuestInput}
                     onChange={e => setPartyGuestInput(e.target.value)}
                   />
@@ -3872,7 +5043,9 @@ export default function FutsalCloudApp() {
                   {partyGuestsText.split(',').filter(Boolean).map((g, idx) => (
                     <span
                       key={idx}
-                      className="bg-white border border-purple-200 text-purple-700 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1"
+                      className={`border px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 ${
+                        darkMode ? 'bg-slate-900 border-purple-400/30 text-purple-300' : 'bg-white border-purple-200 text-purple-700'
+                      }`}
                     >
                       {g}
                       <button onClick={() => handleRemovePartyGuest(g)} className="text-rose-500 hover:text-rose-700">
@@ -3884,7 +5057,7 @@ export default function FutsalCloudApp() {
               </div>
             )}
 
-            <div className="p-4 border-t border-slate-200/60 bg-slate-50/80 shrink-0 space-y-2">
+            <div className={`p-4 border-t ${theme.divider} shrink-0 space-y-2`}>
               <button
                 onClick={() => {
                   if (voteGender === '남성' || voteGender === '여성') {
@@ -3892,7 +5065,7 @@ export default function FutsalCloudApp() {
                   }
                   setShowGuestModal(true);
                 }}
-                className="w-full bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 border border-emerald-300/70 py-2.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full bg-emerald-500/15 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 py-2.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
               >
                 <UserPlus size={16} /> 내 지인(게스트) 투표 명단에 추가하기
               </button>
@@ -3912,29 +5085,29 @@ export default function FutsalCloudApp() {
       )}
 
       {showLoginModal && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[90]`}>
-          <form onSubmit={handleLogin} className={`${GLASS_MODAL_SHEET} w-full max-w-sm p-6 gap-4`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto sm:hidden" />
+        <div className={`${theme.modalBackdrop} z-[90]`}>
+          <form onSubmit={handleLogin} className={`${theme.modalSheet} w-full max-w-sm p-6 gap-4`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto sm:hidden" />
             <div className="text-center">
-              <h2 className="text-lg font-extrabold text-slate-900">운영진 로그인</h2>
-              <p className="text-xs text-slate-500 mt-1">운영진 계정으로 로그인하세요</p>
+              <h2 className={`text-lg font-extrabold ${theme.textTitle}`}>운영진 로그인</h2>
+              <p className={`text-xs ${theme.textSub} mt-1`}>운영진 계정으로 로그인하세요</p>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1.5">이메일</label>
+              <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>이메일</label>
               <input
                 type="email"
                 required
-                className={`${GLASS_INPUT} w-full`}
+                className={`${theme.input} w-full`}
                 value={loginEmail}
                 onChange={e => setLoginEmail(e.target.value)}
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1.5">비밀번호</label>
+              <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>비밀번호</label>
               <input
                 type="password"
                 required
-                className={`${GLASS_INPUT} w-full`}
+                className={`${theme.input} w-full`}
                 value={loginPassword}
                 onChange={e => setLoginPassword(e.target.value)}
               />
@@ -3943,7 +5116,7 @@ export default function FutsalCloudApp() {
               <button
                 type="button"
                 onClick={() => setShowLoginModal(false)}
-                className="flex-1 bg-slate-100 hover:bg-slate-200/80 text-slate-700 py-3 rounded-2xl font-bold text-sm"
+                className={`flex-1 py-3 rounded-2xl font-bold text-sm ${darkMode ? 'bg-white/10 text-slate-200' : 'bg-slate-100 text-slate-700'}`}
               >
                 취소
               </button>
@@ -3967,32 +5140,28 @@ export default function FutsalCloudApp() {
           schedules={schedules}
           totalMatches={totalMatchCount}
           onClose={() => setDetailPlayer(null)}
+          darkMode={darkMode}
         />
       )}
 
-      {movePlayerTarget && (() => {
-        const maxTeamInDB = records
-          .filter(r => r.date === selectedDate)
-          .reduce((max, r) => Math.max(max, r.team || 0), 0);
-        const actualTeamCount = Math.max(Number(teamCount) || 2, maxTeamInDB, 2);
-        return (
-          <MoveTeamModal
-            player={movePlayerTarget.p}
-            currentTeam={movePlayerTarget.teamNo}
-            teamCount={actualTeamCount}
-            onMove={handleMoveTeam}
-            onClose={() => setMovePlayerTarget(null)}
-          />
-        );
-      })()}
+      {movePlayerTarget && (
+        <MoveTeamModal
+          player={movePlayerTarget.p}
+          currentTeam={movePlayerTarget.teamNo}
+          teamCount={maxTeamsToday}
+          onMove={handleMoveTeam}
+          onClose={() => setMovePlayerTarget(null)}
+          darkMode={darkMode}
+        />
+      )}
 
       {showPartyListModal && upcomingMatch && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[100]`}>
-          <div className={`${GLASS_MODAL_SHEET} w-full max-w-sm max-h-[80vh]`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 border-b border-slate-200/70 flex justify-between items-center shrink-0">
-              <h2 className="text-base font-bold text-slate-900">🍻 뒷풀이 전체 명단</h2>
-              <button onClick={() => setShowPartyListModal(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+        <div className={`${theme.modalBackdrop} z-[100]`}>
+          <div className={`${theme.modalSheet} w-full max-w-sm max-h-[80vh]`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center shrink-0`}>
+              <h2 className={`text-base font-bold ${theme.textTitle}`}>🍻 뒷풀이 전체 명단</h2>
+              <button onClick={() => setShowPartyListModal(false)} className={theme.closeBtn}>
                 <X size={18} />
               </button>
             </div>
@@ -4004,10 +5173,10 @@ export default function FutsalCloudApp() {
                 return (
                   <>
                     <div>
-                      <h3 className="text-xs font-bold text-slate-500 mb-2.5">⚽ 경기 뛰고 참석 ({matchPartyPlayers.length}명)</h3>
+                      <h3 className={`text-xs font-bold ${theme.textSub} mb-2.5`}>⚽ 경기 뛰고 참석 ({matchPartyPlayers.length}명)</h3>
                       <div className="flex flex-wrap gap-1.5">
                         {matchPartyPlayers.map(p => (
-                          <span key={p.id} className="bg-blue-500/10 text-blue-700 px-3 py-1 rounded-full text-xs font-bold">
+                          <span key={p.id} className="bg-blue-500/15 text-blue-500 px-3 py-1 rounded-full text-xs font-bold">
                             {p.name}
                           </span>
                         ))}
@@ -4015,10 +5184,10 @@ export default function FutsalCloudApp() {
                       </div>
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold text-slate-500 mb-2.5">🍺 경기 안 뛰고 참석 ({partyOnlyGuests.length}명)</h3>
+                      <h3 className={`text-xs font-bold ${theme.textSub} mb-2.5`}>🍺 경기 안 뛰고 참석 ({partyOnlyGuests.length}명)</h3>
                       <div className="flex flex-wrap gap-1.5">
                         {partyOnlyGuests.map((name, idx) => (
-                          <span key={idx} className="bg-purple-500/10 text-purple-700 px-3 py-1 rounded-full text-xs font-bold">
+                          <span key={idx} className="bg-purple-500/15 text-purple-500 px-3 py-1 rounded-full text-xs font-bold">
                             {name}
                           </span>
                         ))}
@@ -4029,10 +5198,10 @@ export default function FutsalCloudApp() {
                 );
               })()}
             </div>
-            <div className="p-4 bg-slate-50/70 border-t border-slate-200/60 shrink-0">
+            <div className={`p-4 border-t ${theme.divider} shrink-0`}>
               <button
                 onClick={() => setShowPartyListModal(false)}
-                className="w-full bg-slate-200/80 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-bold text-sm"
+                className={`w-full py-3 rounded-2xl font-bold text-sm ${darkMode ? 'bg-white/10 text-slate-200' : 'bg-slate-200/80 text-slate-800'}`}
               >
                 닫기
               </button>
@@ -4042,10 +5211,10 @@ export default function FutsalCloudApp() {
       )}
 
       {showMvpModal && (
-        <div className={`${GLASS_MODAL_BACKDROP} z-[100]`}>
-          <div className={`${GLASS_MODAL_SHEET} w-full max-w-sm`}>
-            <div className="w-10 h-1 bg-slate-300/80 rounded-full mx-auto mt-3 sm:hidden" />
-            <div className="px-6 py-4 bg-gradient-to-r from-amber-300/80 to-yellow-300/80 border-b border-amber-200 flex justify-between items-center shrink-0">
+        <div className={`${theme.modalBackdrop} z-[100]`}>
+          <div className={`${theme.modalSheet} w-full max-w-sm`}>
+            <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
+            <div className="px-6 py-4 bg-gradient-to-r from-amber-300/90 to-yellow-300/90 border-b border-amber-200 flex justify-between items-center shrink-0">
               <h2 className="text-base font-black text-amber-950 flex items-center gap-2">
                 <Trophy size={20} className="fill-current" /> {selectedDate} 오늘의 MVP
               </h2>
@@ -4053,27 +5222,32 @@ export default function FutsalCloudApp() {
                 <X size={18} />
               </button>
             </div>
-            <div className="p-7 text-center space-y-4 bg-gradient-to-b from-amber-50/70 to-white">
+            <div className={`p-7 text-center space-y-4 ${darkMode ? 'bg-slate-900' : 'bg-gradient-to-b from-amber-50/70 to-white'}`}>
               {todayMvps.scorer && (
-                <div className="bg-white/90 p-5 rounded-3xl shadow-sm border border-amber-200/70">
-                  <p className="text-xs font-bold text-slate-500 mb-1">🔥 오늘의 득점왕</p>
-                  <p className="text-3xl font-black text-blue-600 mb-1">{todayMvps.scorer.name}</p>
-                  <p className="text-base font-bold text-slate-700">{todayMvps.scorer.goals} GOALS ⚽️</p>
+                <div className={`${theme.subcard} p-5`}>
+                  <p className={`text-xs font-bold ${theme.textSub} mb-1`}>🔥 오늘의 득점왕</p>
+                  <p className="text-3xl font-black text-blue-500 mb-1">{todayMvps.scorer.name}</p>
+                  <p className={`text-base font-bold ${theme.textTitle}`}>{todayMvps.scorer.goals} GOALS ⚽️</p>
                 </div>
               )}
               {todayMvps.assister && (
-                <div className="bg-white/90 p-5 rounded-3xl shadow-sm border border-amber-200/70">
-                  <p className="text-xs font-bold text-slate-500 mb-1">👟 오늘의 도움왕</p>
-                  <p className="text-3xl font-black text-emerald-600 mb-1">{todayMvps.assister.name}</p>
-                  <p className="text-base font-bold text-slate-700">{todayMvps.assister.assists} ASSISTS 🤝</p>
+                <div className={`${theme.subcard} p-5`}>
+                  <p className={`text-xs font-bold ${theme.textSub} mb-1`}>👟 오늘의 도움왕</p>
+                  <p className="text-3xl font-black text-emerald-500 mb-1">{todayMvps.assister.name}</p>
+                  <p className={`text-base font-bold ${theme.textTitle}`}>{todayMvps.assister.assists} ASSISTS 🤝</p>
                 </div>
               )}
-              <p className="text-xs text-slate-400 pt-2 font-medium">이 화면을 캡처해서 단톡방에 공유해보세요! 📸</p>
             </div>
-            <div className="p-4 bg-slate-50/70 border-t border-slate-200/60 shrink-0">
+            <div className={`p-4 border-t ${theme.divider} flex gap-2 shrink-0`}>
+              <button
+                onClick={() => downloadMvpCardImage({ date: selectedDate, scorer: todayMvps.scorer, assister: todayMvps.assister })}
+                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-2xl font-bold text-sm shadow-sm flex items-center justify-center gap-1.5"
+              >
+                <Camera size={16} /> PNG 저장
+              </button>
               <button
                 onClick={() => setShowMvpModal(false)}
-                className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-2xl font-bold text-sm"
+                className={`flex-1 py-3.5 rounded-2xl font-bold text-sm ${darkMode ? 'bg-white/10 text-slate-200' : 'bg-slate-900 text-white'}`}
               >
                 닫기
               </button>
