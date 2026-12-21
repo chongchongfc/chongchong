@@ -3356,18 +3356,34 @@ export default function FutsalCloudApp() {
 
   const saveEditing = async () => {
     const level = calculateLevel(editForm);
-    const payload = { ...editForm, level };
-    if (payload.group === '일반' || payload.group === '게스트') {
-      payload.stars_type = payload.group === '게스트' ? payload.stars_type : null;
-      payload.payment_date = null;
-      payload.expire_date = null;
-    }
+    const isRegularOrGuest = editForm.group === '일반' || editForm.group === '게스트';
+    const payload = {
+      name: (editForm.name || '').trim(),
+      group: editForm.group,
+      gender: editForm.gender,
+      balance: Number(editForm.balance) || 0,
+      passing: Number(editForm.passing) || 0,
+      dribble: Number(editForm.dribble) || 0,
+      shooting: Number(editForm.shooting) || 0,
+      touch: Number(editForm.touch) || 0,
+      stamina: Number(editForm.stamina) || 0,
+      level,
+      stars_type: isRegularOrGuest
+        ? (editForm.group === '게스트' ? (editForm.stars_type || null) : null)
+        : (editForm.stars_type || null),
+      payment_date: isRegularOrGuest ? null : (editForm.payment_date || null),
+      expire_date: isRegularOrGuest ? null : (editForm.expire_date || null)
+    };
+    if (!payload.name) return alert('이름을 입력해주세요.');
     const { error } = await supabase.from('players').update(payload).eq('id', editingId);
-    if (!error) {
-      alert('수정 완료');
-      setEditingId(null);
-      fetchData();
+    if (error) {
+      console.error('선수 수정 오류:', error);
+      alert('저장에 실패했습니다: ' + (error.message || '오류가 발생했습니다.'));
+      return;
     }
+    alert('수정 완료');
+    setEditingId(null);
+    fetchData();
   };
 
   const totalMatchCount = useMemo(() => new Set(records.map(r => r.date)).size, [records]);
@@ -6219,10 +6235,26 @@ export default function FutsalCloudApp() {
                               {isAdmin && (
                                 <td className="p-2">
                                   <div className="flex justify-center gap-1.5">
-                                    <button onClick={saveEditing} className="p-1.5 rounded-full bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25">
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation();
+                                        saveEditing();
+                                      }}
+                                      title="저장"
+                                      className="p-2 rounded-full bg-emerald-500/20 text-emerald-500 hover:bg-emerald-500/30 transition-colors"
+                                    >
                                       <Save size={15} />
                                     </button>
-                                    <button onClick={cancelEditing} className="p-1.5 rounded-full bg-slate-500/15 text-slate-400 hover:bg-slate-500/25">
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation();
+                                        cancelEditing();
+                                      }}
+                                      title="취소"
+                                      className="p-2 rounded-full bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 transition-colors"
+                                    >
                                       <X size={15} />
                                     </button>
                                   </div>
