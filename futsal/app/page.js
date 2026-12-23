@@ -438,7 +438,48 @@ const triggerCanvasDownload = (canvas, filename) => {
   document.body.removeChild(link);
 };
 
-const downloadPlayerCardImage = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge }) => {
+// 한 가지 발 모양을 화면(SVG)과 카드 다운로드(Canvas)에 공통으로 사용합니다.
+// 엄지발가락이 서로 마주 보도록 오른발 윤곽만 뒤집고 숫자는 정방향으로 둡니다.
+const ccFootprint = {
+  shape: 'M5 21 C5 15 14 11 22 12 C29 12.5 32 18 28.5 25 C26.3 29.3 22 31.2 25.8 36.5 C30.5 43.8 25.7 48 19.7 47.4 C14 46.8 13.3 41 11.7 36 C10.1 30.5 5 27 5 21 Z '+
+    'M19.4 5.3 a4.45 5.3 0 1 0 8.9 0 a4.45 5.3 0 1 0 -8.9 0 Z '+
+    'M11.9 5.6 a3.15 4.1 0 1 0 6.3 0 a3.15 4.1 0 1 0 -6.3 0 Z '+
+    'M5.7 8.6 a2.65 3.45 0 1 0 5.3 0 a2.65 3.45 0 1 0 -5.3 0 Z '+
+    'M1.8 13.6 a2.35 2.95 0 1 0 4.7 0 a2.35 2.95 0 1 0 -4.7 0 Z '+
+    'M0 19.6 a1.95 2.4 0 1 0 3.9 0 a1.95 2.4 0 1 0 -3.9 0 Z',
+  width:32, height:48, digitX:17.6, baseline:28.5, fontSize:17, ink:'#0b1d38'
+};
+
+function ccPaintCardFeet(ctx,feet,cx,cy){
+  const {shape,width,height,digitX,baseline,fontSize,ink}=ccFootprint;
+  const sole=new window.Path2D(shape);
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.textBaseline='alphabetic';
+  feet.forEach(({score,fill,label},i)=>{
+    const direction=i?1:-1;
+    ctx.fillStyle='#d0eaff';
+    ctx.font='bold 13px sans-serif';
+    ctx.textAlign=i?'left':'right';
+    ctx.fillText(label,direction*43,5);
+    ctx.save();
+    ctx.translate(direction*18-width/2,-height/2);
+    ctx.save();
+    if(i){ctx.translate(width,0);ctx.scale(-1,1);}
+    ctx.fillStyle=fill;
+    ctx.fill(sole);
+    ctx.restore();
+    ctx.fillStyle=ink;
+    ctx.font='900 '+fontSize+'px Arial, sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText(String(score),i?width-digitX:digitX,baseline);
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
+
+const downloadPlayerCardImage = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge, cardFacts = [] }) => {
   const scale = 2;
   const W = 420;
   const H = 600;
@@ -493,80 +534,125 @@ const downloadPlayerCardImage = ({ player, dynamicLevel, totalGoals, totalAssist
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 72px sans-serif';
-  ctx.fillText(String(dynamicLevel), 38, 145);
+  ctx.fillText(String(dynamicLevel), 38, 134);
 
   ctx.fillStyle = '#93c5fd';
   ctx.font = 'bold 14px sans-serif';
-  ctx.fillText('AUTO OVR', 42, 168);
+  ctx.fillText('AUTO OVR', 42, 156);
 
   if (topBadge) {
     ctx.font = '46px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(topBadge.icon, W - 44, 142);
+    ctx.fillText(topBadge.icon, W - 44, 130);
     ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.fillText(topBadge.name, W - 44, 166);
+    ctx.fillText(topBadge.name, W - 44, 154);
   }
 
-  // 선수 이름
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 34px sans-serif';
-  ctx.fillText(player.name, W / 2, 232);
+  // 이름과 출석 정보를 상단에 두고 공격 기록은 하단에서 한 번만 보여줍니다.
+  ctx.textAlign='center';
+  ctx.fillStyle='#fff';
+  ctx.font='900 32px sans-serif';
+  ctx.fillText(player.name,W/2,204,W-84);
+  ctx.fillStyle='#c6dcf3';
+  ctx.font='600 13px sans-serif';
+  ctx.fillText(player.gender+' · 출석 '+attendanceCount+'회',W/2,229);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.font = '600 13px sans-serif';
-  ctx.fillText(`${player.gender} · 출석 ${attendanceCount}회 · ${totalGoals}골 ${totalAssists}도움`, W / 2, 260);
-
-  // 구분선
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(44, 286);
-  ctx.lineTo(W - 44, 286);
-  ctx.stroke();
-
-  // 6대 스탯
-  const stats = [
-    ['BAL', '밸런스', player.balance],
-    ['PAS', '패스', player.passing],
-    ['DRI', '드리블', player.dribble],
-    ['SHO', '슈팅', player.shooting],
-    ['TCH', '터치', player.touch],
-    ['STA', '체력', player.stamina],
-  ];
-
-  stats.forEach((st, idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const bx = 42 + col * 176;
-    const by = 310 + row * 72;
-
-    drawRoundedRect(ctx, bx, by, 160, 56, 16);
-    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+  if(cardFacts.length){
+    const scoredFeet=cardFacts.some(f=>f.feet);
+    const x=42, y=250, width=W-84, height=70, split=width*(scoredFeet?0.4:0.5);
+    drawRoundedRect(ctx,x,y,width,height,14);
+    ctx.fillStyle='rgba(3,12,32,.23)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth=1;
+    ctx.strokeStyle='rgba(186,230,253,.21)';
     ctx.stroke();
+    ctx.save();
+    cardFacts.forEach(({label,value,feet,secondary},i)=>{
+      const start=i?x+split:x;
+      const slot=cardFacts.length===1?width:i?width-split:split;
+      const cx=start+slot/2, cy=y+height/2;
+      if(i){
+        ctx.beginPath();
+        ctx.moveTo(start,y+13);
+        ctx.lineTo(start,y+height-13);
+        ctx.stroke();
+      }
+      if(feet){
+        ccPaintCardFeet(ctx,feet,cx,cy);
+      } else if(secondary){
+        // 짧은 구분어를 써서 긴 포지션도 각 한 줄에 담습니다.
+        [value,secondary].forEach((role,j)=>{
+          const roleY=cy+(j?12:-11);
+          ctx.font=j?'600 14px sans-serif':'bold 19px sans-serif';
+          const roleWidth=ctx.measureText(role).width;
+          ctx.textBaseline='middle';
+          ctx.fillStyle=j?'#d4e6fa':'#fff';
+          ctx.fillText(role,cx+10,roleY+1);
+          ctx.font='bold 12px sans-serif';
+          ctx.fillStyle='#b7dcff';
+          ctx.fillText(j?'부':'주',cx-roleWidth/2-4,roleY+1);
+        });
+      } else {
+        ctx.fillStyle='#b7dcff';
+        ctx.font='600 12px sans-serif';
+        ctx.fillText(label,cx,cy-7);
+        ctx.fillStyle='#fff';
+        ctx.font='bold 19px sans-serif';
+        ctx.fillText(value,cx,cy+17);
+      }
+    });
+    ctx.restore();
+  } else {
+    ctx.strokeStyle='rgba(255,255,255,.18)';
+    ctx.lineWidth=1;
+    ctx.beginPath();
+    ctx.moveTo(42,264);
+    ctx.lineTo(W-42,264);
+    ctx.stroke();
+  }
 
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#93c5fd';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(st[0], bx + 16, by + 25);
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.font = '500 11px sans-serif';
-    ctx.fillText(st[1], bx + 16, by + 43);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 24px sans-serif';
-    ctx.fillText(String(st[2]), bx + 144, by + 37);
+  // 화면과 동일한 3열 배치로 골과 어시스트를 위한 공간을 확보합니다.
+  const stats=[
+    ['BAL','밸런스',player.balance], ['PAS','패스',player.passing],
+    ['DRI','드리블',player.dribble], ['SHO','슈팅',player.shooting],
+    ['TCH','터치',player.touch], ['STA','체력',player.stamina]
+  ];
+  const hasProfile=cardFacts.length>0;
+  const top=hasProfile?339:296, boxHeight=hasProfile?54:64;
+  stats.forEach(([code,name,score],idx)=>{
+    const bx=42+(idx%3)*116, by=top+Math.floor(idx/3)*(boxHeight+10);
+    drawRoundedRect(ctx,bx,by,104,boxHeight,12);
+    ctx.fillStyle='rgba(255,255,255,.085)';
+    ctx.fill();
+    ctx.textAlign='left';
+    ctx.fillStyle='#b7dcff';
+    ctx.font='bold 12px sans-serif';
+    ctx.fillText(code,bx+12,by+boxHeight/2-2);
+    ctx.fillStyle='#c3d8ee';
+    ctx.font='500 11px sans-serif';
+    ctx.fillText(name,bx+12,by+boxHeight/2+14);
+    ctx.textAlign='right';
+    ctx.fillStyle='#fff';
+    ctx.font='bold 20px sans-serif';
+    ctx.fillText(String(score),bx+92,by+boxHeight/2+7,37);
   });
 
-  // 하단 푸터
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  ctx.font = '600 11px sans-serif';
-  ctx.fillText(`매너 ${player.manner_score ?? 100}점 · chong2.vercel.app`, W / 2, H - 36);
+  const baseline=hasProfile?508:496;
+  ctx.textAlign='center';
+  [['골',totalGoals??0],['어시스트',totalAssists??0]].forEach(([label,amount],i)=>{
+    const cx=W/2+(i?84:-84);
+    ctx.fillStyle='#fff';
+    ctx.font='900 30px sans-serif';
+    ctx.fillText(String(amount),cx,baseline,100);
+    ctx.fillStyle='#c5def7';
+    ctx.font='600 13px sans-serif';
+    ctx.fillText(label,cx,baseline+22);
+  });
+  ctx.fillStyle='rgba(255,255,255,.56)';
+  ctx.font='600 11px sans-serif';
+  ctx.fillText('chong2.vercel.app',W/2,H-34);
+
 
   triggerCanvasDownload(canvas, `총총FC_${player.name}_선수카드.png`);
 };
@@ -1498,10 +1584,47 @@ const Card = ({ title, subtitle, action, children, className = '', darkMode = fa
   );
 };
 
+// 개별 양발 점수가 없는 이전 프로필은 저장된 주발을 사용합니다.
+function ccPlayerCardFacts(player){
+  const p=player?.ccProfile||{};
+  const position=ccPreferencePositions.find(([value])=>value===p.position)?.[0];
+  const preferred=ccPreferredFoot(p);
+  const foot=preferred||(['왼발','오른발','양발'].includes(p.foot)?p.foot:'');
+  const feet=preferred?ccFootSides.map(([key,label])=>({
+    key,label,score:p[key],fill:p[key]===Math.max(p.leftFoot,p.rightFoot)?'#ffe18b':'#b9e5ff'
+  })):null;
+  return [
+    {key:'position',label:'주 포지션',value:position,secondary:ccSecondaryPosition(p)},
+    {key:'foot',label:feet?'양발 점수':'주발',value:foot,feet}
+  ].filter(item=>item.value);
+}
+
+function CCPlayerFootScores({feet}){
+  const {shape,width,height,digitX,baseline,fontSize,ink}=ccFootprint;
+  return (
+    <dd data-card-foot="" style={{margin:0,display:'flex',alignItems:'center',justifyContent:'center',gap:3,
+      fontSize:11,fontWeight:700,color:'#d0eaff',lineHeight:1.3,whiteSpace:'nowrap'}}>
+      <span aria-hidden="true">왼발</span>
+      {feet.map(({key,label,score,fill},i)=>(
+        <svg key={key} data-card-side={key} viewBox={'0 0 '+width+' '+height} width="28" height="42"
+          style={{display:'block',flexShrink:0}} role="img" aria-label={label+' 5점 만점에 '+score+'점'}>
+          <path d={shape} fill={fill} transform={i?'translate('+width+' 0) scale(-1 1)':undefined}/>
+          <text x={i?width-digitX:digitX} y={baseline} textAnchor="middle" fill={ink}
+            style={{fontFamily:'Arial, sans-serif',fontWeight:900,fontSize,letterSpacing:0}}>{score}</text>
+        </svg>
+      ))}
+      <span aria-hidden="true">오른발</span>
+    </dd>
+  );
+}
+
+
 // FC 스타일 홀로그램 리퀴드 글라스 선수 카드
-const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge }) => {
+const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge, editAction, notice }) => {
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 30, active: false });
   const isStar = player.group === '스타즈';
+  const cardFacts = ccPlayerCardFacts(player);
+  const scoredFeet = cardFacts.some(f=>f.feet);
 
   const handleMove = (clientX, clientY, rect) => {
     const x = (clientX - rect.left) / rect.width;
@@ -1518,6 +1641,7 @@ const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, at
   return (
     <div className="flex flex-col items-center gap-3">
       <div
+        data-cc-fc-card=""
         onMouseMove={e => handleMove(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())}
         onMouseLeave={() => setTilt({ rx: 0, ry: 0, gx: 50, gy: 30, active: false })}
         onTouchMove={e => {
@@ -1554,7 +1678,7 @@ const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, at
             </span>
           </div>
 
-          <div className="flex items-end justify-between mb-4">
+          <div className="flex items-end justify-between mb-5">
             <div>
               <div className="text-5xl font-black leading-none tracking-tight tabular-nums">{dynamicLevel}</div>
               <div className="text-[10px] font-bold text-sky-300 tracking-wider mt-1">AUTO OVR</div>
@@ -1571,7 +1695,44 @@ const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, at
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 pt-3 border-t border-white/15">
+          {cardFacts.length>0&&(
+            <div data-cc-card-facts="" style={{
+              display:'grid',gridTemplateColumns:scoredFeet&&cardFacts.length===2?'2fr 3fr':'repeat('+cardFacts.length+',minmax(0,1fr))',
+              padding:'9px 0',margin:'0 0 16px',border:'1px solid rgba(186,230,253,.20)',
+              borderRadius:13,background:'rgba(3,12,32,.23)',letterSpacing:'-.025em'
+            }}>
+              {cardFacts.map(({key,label,value,feet,secondary},i)=>(
+                <dl key={key} style={{display:'flex',alignItems:'center',justifyContent:'center',margin:0,
+                  flexDirection:'column',gap:secondary?5:3,lineHeight:1.2,whiteSpace:'nowrap',
+                  borderLeft:i?'1px solid rgba(186,230,253,.21)':'none'}}>
+                  {secondary?(
+                    <>
+                      <div style={{display:'flex',alignItems:'center',gap:6}}>
+                        <dt aria-label="주 포지션" style={{fontWeight:700,fontSize:11,color:'#b7dcff'}}>주</dt>
+                        <dd data-card-position="" style={{margin:0,fontWeight:800,fontSize:16,color:'#fff'}}>{value}</dd>
+                      </div>
+                      <div style={{display:'flex',alignItems:'center',gap:6}}>
+                        <dt aria-label="부 포지션" style={{fontWeight:600,fontSize:11,color:'#b7dcff'}}>부</dt>
+                        <dd data-card-secondary="" style={{margin:0,fontWeight:550,fontSize:12,color:'#d4e6fa'}}>{secondary}</dd>
+                      </div>
+                    </>
+                  ):(
+                    <>
+                      <dt style={feet?{position:'absolute',width:1,height:1,clipPath:'inset(50%)',overflow:'hidden'}:
+                          {color:'#b7dcff',fontWeight:600,fontSize:11}}>{label}</dt>
+                      {feet?<CCPlayerFootScores feet={feet}/>:(
+                        <dd data-card-position={key==='position'?'':undefined} data-card-foot={key==='foot'?'':undefined}
+                          style={{margin:0,color:'#fff',fontWeight:800,fontSize:16}}>{value}</dd>
+                      )}
+                    </>
+                  )}
+                </dl>
+              ))}
+            </div>
+          )}
+
+
+          <div className={cardFacts.length?'grid grid-cols-3 gap-1.5':'grid grid-cols-3 gap-1.5 pt-3 border-t border-white/15'}>
             {[
               ['BAL', player.balance],
               ['PAS', player.passing],
@@ -1580,26 +1741,45 @@ const HologramPlayerCard = ({ player, dynamicLevel, totalGoals, totalAssists, at
               ['TCH', player.touch],
               ['STA', player.stamina],
             ].map(([code, val]) => (
-              <div key={code} className="bg-white/10 backdrop-blur-md rounded-xl px-2.5 py-1.5 flex items-center justify-between border border-white/10">
+              <div key={code} className="bg-white/[0.08] rounded-[10px] px-2.5 py-1.5 flex items-center justify-between">
                 <span className="text-[10px] font-bold text-sky-200">{code}</span>
                 <span className="text-sm font-black tabular-nums">{val}</span>
               </div>
             ))}
           </div>
 
-          <div className="mt-3 flex items-center justify-between text-[11px] text-slate-300/90 px-1">
-            <span>⚽ {totalGoals}골 · 👟 {totalAssists}도움</span>
-            <span>😇 매너 {player.manner_score ?? 100}</span>
-          </div>
+          <dl data-card-results="" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',
+            gap:6,margin:'19px 0 0',textAlign:'center',fontVariantNumeric:'tabular-nums'}}>
+            {[
+              ['골',totalGoals??0],
+              ['어시스트',totalAssists??0]
+            ].map(([label,amount],i)=>(
+              <div key={label} style={{display:'flex',flexDirection:'column-reverse',alignItems:'center',gap:4}}>
+                <dt style={{color:'#c5def7',fontSize:12,lineHeight:1.3,fontWeight:600}}>{label}</dt>
+                <dd data-card-goals={i===0?'':undefined} data-card-assists={i===1?'':undefined}
+                  style={{margin:0,fontSize:String(amount).length>6?18:24,lineHeight:'26px',
+                    color:'white',fontWeight:850,letterSpacing:'-.025em'}}>
+                  {amount}
+                </dd>
+              </div>
+            ))}
+          </dl>
+
         </div>
       </div>
 
-      <button
-        onClick={() => downloadPlayerCardImage({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge })}
-        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-all active:scale-95"
-      >
-        <Camera size={14} /> 내 FC 카드 PNG 저장
-      </button>
+      <div data-cc-card-actions="" style={{display:'flex',justifyContent:'center',alignItems:'center',
+        width:'100%',maxWidth:340,gap:8,flexWrap:'wrap'}}>
+        {editAction}
+        <button type="button" data-card-download=""
+          onClick={() => downloadPlayerCardImage({ player, dynamicLevel, totalGoals, totalAssists, attendanceCount, topBadge, cardFacts })}
+          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-sm transition-all active:scale-95"
+          style={{minHeight:42,padding:'9px 14px',fontSize:13,whiteSpace:'nowrap'}}>
+          <Camera size={15} aria-hidden="true"/>{editAction?'PNG 저장':'FC 카드 PNG 저장'}
+        </button>
+      </div>
+      {notice}
+
     </div>
   );
 };
@@ -1786,18 +1966,17 @@ const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatc
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-6">
-          <CCPlayerPreferences key={String(player.id)+'/'+(ccCanSetProfile(ctx,player)?'self':'view')} ctx={ctx} player={player}/>
-          {/* FC 스타일 홀로그램 카드 + 케미/라이벌 */}
+        <div data-cc-player-scroll="" className="p-5 sm:p-6 overflow-y-auto space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
-            <HologramPlayerCard
-              player={player}
-              dynamicLevel={dynamicLevel}
-              totalGoals={totalGoals}
-              totalAssists={totalAssists}
-              attendanceCount={attendanceCount}
-              topBadge={topBadge}
-            />
+            <CCPlayerPreferences key={String(player.id)+'/'+(ccCanSetProfile(ctx,player)?'self':'view')} ctx={ctx} player={player}>
+              {({editAction,notice})=>(
+                <HologramPlayerCard
+                  player={player} dynamicLevel={dynamicLevel} totalGoals={totalGoals}
+                  totalAssists={totalAssists} attendanceCount={attendanceCount} topBadge={topBadge}
+                  editAction={editAction} notice={notice}
+                />
+              )}
+            </CCPlayerPreferences>
 
             <div className="space-y-3">
               <CCMedals ctx={ctx} player={player}/>
@@ -7861,9 +8040,9 @@ function CCUpdateGuide({dark, isAdmin, onClose}) {
       </div>
       <div className="cc-update-body">
         <section className="cc-how">
-          <h3 style={{color:'var(--accent)'}}>주 포지션과 부 포지션을 골라요</h3>
-          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>을 누르고 <b>포지션·주발 수정</b>을 열어 주세요.</p>
-          <p>기존 포지션은 주 포지션으로 유지돼요. 두 번째로 뛰고 싶은 위치가 있다면 부 포지션에 추가하세요. 왼발과 오른발 점수도 여기서 수정할 수 있어요.</p>
+          <h3 style={{color:'var(--accent)'}}>내 카드에서 포지션과 양발 점수를 확인해요</h3>
+          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>으로 들어가세요. 처음에는 <b>포지션·주발 설정</b>에서 주 포지션과 양발 점수를 저장하세요. 부 포지션은 선택 사항이에요.</p>
+          <p>저장한 뒤에는 내 카드 아래의 <b>포지션·주발 수정</b>으로 바꿀 수 있어요. 점수가 더 높은 발은 금색이고 동점이면 양쪽 모두 금색이에요.</p>
         </section>
         <section className="cc-news" style={{paddingBottom:8}}>
           <h3>자동 팀 배정에도 반영돼요</h3>
@@ -9194,10 +9373,6 @@ function CCPreferenceStyle({dark}){
     .cc-pref .pref-second select{width:100%;min-width:0;min-height:44px;font:inherit;font-weight:600;font-size:16px;border-radius:11px;color:var(--t);background-color:var(--tile);border:1px solid var(--line);padding:7px 8px;color-scheme:${dark?'dark':'light'}}
     .cc-pref .pref-second select:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
     .cc-pref [data-secondary-note]:empty{display:none}
-    .cc-pref .pref-pair{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
-    .cc-pref .pref-pair>span{display:inline-flex;gap:6px;align-items:center;font-weight:750;white-space:nowrap;font-size:15px}
-    .cc-pref .pref-pair em{font-style:normal;color:var(--muted);font-weight:600;font-size:12px}
-    .cc-pref .pref-top+.pref-pair{margin-top:9px}
     .cc-pref .pref-feet{border-top:1px solid var(--line);padding-top:13px;margin-top:16px}
     .cc-pref .pref-grade{font-size:13px;line-height:1.5;font-weight:750;padding:4px 10px;background:var(--blue);color:var(--ink);border-radius:11px}
     .cc-pref .pref-scale{display:grid;grid-template-columns:42px 1fr;align-items:center;gap:4px;margin-top:10px}
@@ -9206,20 +9381,11 @@ function CCPreferenceStyle({dark}){
     .cc-pref .pref-choices button{font-variant-numeric:tabular-nums;font-size:15px;padding:6px 0}
     .cc-pref .pref-buttons{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:13px}
     .cc-pref .pref-buttons button{min-height:45px}
-    .cc-pref button[data-cc-edit-prefs]{min-height:38px;padding:7px 12px;font-size:13px;color:var(--ink);background:var(--blue);border-color:transparent}
-    .cc-pref .pref-meters{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;margin-top:10px}
-    .cc-pref .pref-meter{display:flex;align-items:center;gap:9px;font-size:13px;line-height:20px;white-space:nowrap;font-weight:600}
-    .cc-pref .pref-meter>span{display:flex;flex:1;gap:3px}
-    .cc-pref .pref-meter i{height:7px;border-radius:3px;background:var(--line);flex:1}
-    .cc-pref .pref-meter i.on{background:var(--fill)}
-    .cc-pref .pref-meter strong{font-variant-numeric:tabular-nums;color:var(--ink)}
-    .cc-pref .pref-result{font-weight:700;font-size:13px;color:var(--ok);margin-top:9px}
     .cc-pref .pref-warn{margin-top:10px;background:${dark?'#473324':'#fff1d6'};color:${dark?'#ffdfaa':'#7d410a'};padding:10px;border-radius:10px;font-size:13px}
     @container ccprefs (max-width:420px){
       .cc-pref .pref-positions{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
       .cc-pref .pref-positions button{flex-direction:row;justify-content:center;gap:5px}
       .cc-pref .pref-positions button:last-child{grid-column:1 / -1}
-      .cc-pref .pref-meters{grid-template-columns:1fr;gap:5px}
     }
     @container ccprefs (max-width:290px){
       .cc-pref .pref-scale{grid-template-columns:1fr}
@@ -9281,7 +9447,7 @@ function CCPreferenceForm({dark,values,secondaryNote,onChange,onCancel,onSave,bu
 function ccCanSetProfile(ctx,p){
   return !!(ctx.easy && ctx.me && !ctx.user && p && p.group!=='게스트' && ccSame(ctx.me.id,p.id));
 }
-function CCPlayerPreferences({ctx,player}){
+function CCPlayerPreferences({ctx,player,children}){
   const p=player.ccProfile||{};
   const own=ccCanSetProfile(ctx,player);
   const version=ctx.entries.find(row=>row.kind==='profile'&&ccSame(row.key,player.id))?.version||0;
@@ -9303,41 +9469,71 @@ function CCPlayerPreferences({ctx,player}){
     }catch(e){setError(e.message||'저장에 실패했어요. 다시 시도해 주세요.');}
     finally{pending.current=false;setBusy(false);}
   };
-  if(own&&draft)return <CCPreferenceForm dark={ctx.darkMode} values={draft}
-    secondaryNote={secondaryNote}
-    onChange={(key,value)=>{
-      if(key==='secondaryPosition'&&value===draft.position)return;
-      const clear=key==='position'&&value===draft.secondaryPosition;
-      if(key==='secondaryPosition'||key==='position')setSecondaryNote(clear?value+'를 주 포지션으로 옮겨서 부 포지션을 비웠어요.':'');
-      setDraft(prev=>({...prev,[key]:value,...(clear?{secondaryPosition:''}:{})}));
-      setError('');
-    }}
-    onSave={submit} onCancel={()=>{setDraft(null);setError('');}} busy={busy} error={error}
-    conflict={!busy&&draft.version!==version} onReload={open}/>;
-  const foot=ccPreferredFoot(p);
-  if(!own&&!p.position&&!p.foot&&!foot)return null;
-  const secondary=ccSecondaryPosition(p);
-  return <section className="cc-pref" data-cc-prefs-summary="" aria-label="선호 포지션과 주발">
-    <CCPreferenceStyle dark={ctx.darkMode}/>
-    <div className="pref-top">
-      <h3>포지션과 주발</h3>
-      {own&&<button type="button" data-cc-edit-prefs="" onClick={open}>포지션·주발 수정</button>}
-    </div>
-    <div className="pref-pair">
-      <span><em>주 포지션</em>{p.position||'미설정'}</span>
-      {(secondary||own)&&<span data-cc-sub-role=""><em>부 포지션</em>{secondary||'없음'}</span>}
-      {(foot||p.foot)&&<span><em>주발</em>{foot||p.foot}</span>}
-    </div>
-    {foot?<div className="pref-meters">
-      {ccFootSides.map(([key,label])=><div className="pref-meter" key={key}>
-        {label}<span aria-hidden="true">{[1,2,3,4,5].map(n=><i className={n<=p[key]?'on':''} key={n}/>)}</span>
-        <strong>{p[key]} / 5</strong>
-      </div>)}
-    </div>:own&&<p className="pref-help">주 포지션과 양발 점수를 설정해 주세요. 부 포지션은 선택 사항이에요.</p>}
-    {own&&saved&&<p className="pref-result" role="status">
+  // 저장된 필수 값으로만 첫 설정 여부를 결정합니다. 부 포지션은 선택 사항입니다.
+  const complete=ccPreferencePositions.some(([id])=>id===p.position)&&!!ccPreferredFoot(p);
+  const editing=!!(own&&draft);
+  const editorRef=React.useRef(null);
+  const actionRef=React.useRef(null);
+  const wasEditing=React.useRef(false);
+  useEffect(()=>{
+    if(editing||wasEditing.current){
+      const target=editing?editorRef.current:actionRef.current;
+      const body=target?.closest('[data-cc-player-scroll]');
+      if(body)body.scrollTop=0;
+      target?.focus({preventScroll:true});
+    }
+    wasEditing.current=editing;
+  },[editing]);
+  useEffect(()=>{
+    if(!saved||version<saved.version)return;
+    const timer=setTimeout(()=>setSaved(null),3200);
+    return ()=>clearTimeout(timer);
+  },[saved,version]);
+  const editAction=own&&complete&&!editing?(
+    <button type="button" ref={actionRef} data-cc-edit-prefs="" onClick={open}
+      className="inline-flex items-center justify-center gap-1.5 rounded-full font-bold transition-colors active:scale-95"
+      style={{minHeight:42,padding:'9px 13px',fontSize:13,whiteSpace:'nowrap',
+        color:ctx.darkMode?'#c7e2ff':'#174b9e',background:ctx.darkMode?'#1d3557':'#eaf2ff'}}>
+      <Edit2 size={14} aria-hidden="true"/>포지션·주발 수정
+    </button>
+  ):null;
+  const notice=own&&saved&&!editing?(
+    <p role="status" style={{margin:0,fontSize:13,textAlign:'center',color:ctx.darkMode?'#99ead3':'#086458'}}>
       {version===saved.version?'프로필을 저장했어요.':version>saved.version?'다른 곳에서 수정한 최신 프로필이에요.':'저장했어요. 최신 정보가 표시되지 않으면 새로고침해 주세요.'}
-    </p>}
-  </section>;
+    </p>
+  ):null;
+  return <>
+    {editing?(
+      <div ref={editorRef} tabIndex={-1} aria-label="포지션과 주발 입력" role="group"
+        style={{gridColumn:'1 / -1',minWidth:0,outline:'none'}}>
+        <CCPreferenceForm dark={ctx.darkMode} values={draft}
+          secondaryNote={secondaryNote}
+          onChange={(key,value)=>{
+            if(key==='secondaryPosition'&&value===draft.position)return;
+            const clear=key==='position'&&value===draft.secondaryPosition;
+            if(key==='secondaryPosition'||key==='position')setSecondaryNote(clear?value+'를 주 포지션으로 옮겨서 부 포지션을 비웠어요.':'');
+            setDraft(prev=>({...prev,[key]:value,...(clear?{secondaryPosition:''}:{})}));
+            setError('');
+          }}
+          onSave={submit} onCancel={()=>{setDraft(null);setError('');}} busy={busy} error={error}
+          conflict={!busy&&draft.version!==version} onReload={open}/>
+      </div>
+    ):own&&!complete?(
+      <section className="cc-pref" data-cc-prefs-setup="" aria-label="선수 카드 첫 설정"
+        style={{gridColumn:'1 / -1',display:'flex',alignItems:'center',flexWrap:'wrap',gap:12}}>
+        <CCPreferenceStyle dark={ctx.darkMode}/>
+        <div style={{flex:'1 1 250px'}}>
+          <h3>내 카드 첫 설정</h3>
+          <p className="pref-help">주 포지션과 양발 점수를 한 번만 설정해 주세요. 부 포지션은 선택 사항이에요.</p>
+        </div>
+        <button type="button" ref={actionRef} data-cc-edit-prefs="" onClick={open}
+          style={{minHeight:42,flex:'1 0 auto',maxWidth:'100%',background:'#2159ce',color:'#fff',border:0}}>
+          포지션·주발 설정
+        </button>
+      </section>
+    ):null}
+    {children({editAction,notice})}
+  </>;
 }
 
 // 총총 운영실. 문서별 공개 범위와 변경 권한은 Supabase 정책에서도 검사한다.
