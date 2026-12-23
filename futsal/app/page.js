@@ -26,28 +26,13 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
 
 // 업데이트 공지 버전 및 내역
-const APP_UPDATE_VERSION = '2026.12.2';
+const APP_UPDATE_VERSION = '2026.12.23-2';
 const APP_UPDATE_NOTES = [
-  {
-    badge: 'NEW',
-    title: '전광판 팀별 로스터 연동 & 라운드 기록기',
-    desc: '배정된 팀(팀1~팀4)을 선택하면 소속 선수 명단이 바로 표시되어 +골/+어시로 즉시 기록하고, 1R·2R 라운드별 스코어를 저장할 수 있어요.'
-  },
-  {
-    badge: 'NEW',
-    title: '실시간 카운트다운 · 계좌 복사 · 구장 길찾기',
-    desc: '홈 화면에서 투표 마감/경기 시작 카운트다운을 확인하고, 참가비 계좌 복사와 카카오맵·네이버지도 길찾기를 원클릭으로 이용할 수 있어요.'
-  },
-  {
-    badge: 'NEW',
-    title: '지난 경기 아카이브 & 홈 긴급 공지 배너',
-    desc: '팀/기록 탭에서 최근 경기 날짜 칩을 눌러 지난 팀 구성과 기록을 빠르게 조회하고, 홈 상단에서 우천·구장 변경 공지를 바로 확인할 수 있어요.'
-  },
-  {
-    badge: 'UPGRADE',
-    title: '리퀴드 글라스 UI · 다크모드 · 30종 업적 & 1:1 비교',
-    desc: 'FC 홀로그램 선수 카드 PNG 저장, 30종 티어 업적, 1:1 선수 비교 레이더 기능이 모두 적용되었어요.'
-  }
+ {badge:'NEW',title:'일반 경기 투표는 로그인 없이',desc:'이름을 눌러 신청하세요. 간편 인증은 홈페이지에서 요청만 보내면 돼요. 운영진 승인 후 브라우저 두 곳에서 시상 투표와 개인 알림을 쓸 수 있어요.'},
+ {badge:'NEW',title:'경기별 최소 시작 인원',desc:'인원이 모자랄 때 몇 명이 더 필요한지 보여 드려요. 인원이 모여도 마감 전까지 계속 신청할 수 있어요.'},
+ {badge:'NEW',title:'교체 관리와 친선전',desc:'출전 시간과 골키퍼 순서를 확인하고, 라운드별 상대 전적을 함께 볼 수 있어요.'},
+ {badge:'NEW',title:'시상 투표와 시즌 카드',desc:'선수 인증 후 경기 종료 24시간 안에 오늘의 선수, 수비상과 팀워크상을 뽑아 주세요.'},
+ {badge:'NEW',title:'동아리 메뉴',desc:'일정 조사와 구장 후기에 참여하고, 운영진이 공개한 결산을 확인하세요.'}
 ];
 
 // 경기 장소 파싱/조합 (1줄: 지도 검색용 구장명, 2줄~: 상세 주소/구장 안내)
@@ -177,22 +162,10 @@ const calculateDynamicLevel = (player, allRecords = [], schedules = [], allPlaye
   if (!player) return 0;
 
   const baseLevel = calculateLevel(player);
-  const playerRecords = allRecords
-    .filter(r => r.player_id === player.id)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-
-  const completedScheduleDates = schedules
-    .filter(s => s.is_completed)
-    .map(s => s.date);
-
-  const fallbackRecordDates = [...new Set(allRecords.map(r => r.date))];
-
-  const completedDates = [...new Set(
-    completedScheduleDates.length > 0 ? completedScheduleDates : fallbackRecordDates
-  )].sort();
-
-  if (completedDates.length === 0) return baseLevel;
-
+  const completedDates = [...new Set(schedules.filter(s=>ccEligible(s,player)).map(s=>s.date))].sort();
+  if (!completedDates.length) return baseLevel;
+  const dates = new Set(completedDates);
+  const playerRecords = allRecords.filter(r=>r.player_id===player.id && dates.has(r.date) && (!r.cc_status || ccPresent(r)));
   const recentDates = completedDates.slice(-4);
   const recentDateSet = new Set(recentDates);
   const recentRecords = playerRecords.filter(r => recentDateSet.has(r.date));
@@ -214,7 +187,7 @@ const calculateDynamicLevel = (player, allRecords = [], schedules = [], allPlaye
 
   const sameGenderIds = new Set(sameGenderPlayers.map(p => p.id));
   const genderRecentRecords = allRecords.filter(
-    r => sameGenderIds.has(r.player_id) && recentDateSet.has(r.date)
+    r => sameGenderIds.has(r.player_id) && recentDateSet.has(r.date) && (!r.cc_status || ccPresent(r))
   );
 
   const genderGamesPlayed = genderRecentRecords.length;
@@ -1377,13 +1350,11 @@ const RARITY_STYLES = {
   }
 };
 
-const getConsecutiveStreak = (playerId, records, schedules) => {
+const getConsecutiveStreak = (playerId, records, schedules, player) => {
   const completedDates = [...new Set(
-    (schedules || []).filter(s => s.is_completed).map(s => s.date)
+    (schedules || []).filter(s => player?ccEligible(s,player):s.is_completed).map(s => s.date)
   )].sort();
-  const dates = completedDates.length > 0
-    ? completedDates
-    : [...new Set((records || []).map(r => r.date))].sort();
+  const dates = schedules.length ? completedDates : [...new Set((records||[]).map(r=>r.date))].sort();
   if (dates.length === 0) return 0;
 
   const playedSet = new Set(
@@ -1405,10 +1376,10 @@ const getConsecutiveStreak = (playerId, records, schedules) => {
 const getAttendanceHeatmap = (player, records, schedules, limit = 20) => {
   if (!player) return [];
   const completedDates = [...new Set(
-    (schedules || []).filter(s => s.is_completed).map(s => s.date)
+    (schedules || []).filter(s => ccEligible(s,player)).map(s => s.date)
   )].sort();
   const fallbackDates = [...new Set((records || []).map(r => r.date))].sort();
-  const allDates = (completedDates.length > 0 ? completedDates : fallbackDates).slice(-limit);
+  const allDates = (schedules.length ? completedDates : fallbackDates).slice(-limit);
 
   return allDates.map(date => {
     const rec = (records || []).find(r => r.date === date && r.player_id === player.id);
@@ -1465,7 +1436,7 @@ const getPlayerBadges = (player, records, schedules = [], allPlayers = []) => {
   const totalGoals = pRecords.reduce((s, r) => s + Number(r.goals || 0), 0);
   const totalAssists = pRecords.reduce((s, r) => s + Number(r.assists || 0), 0);
   const attendance = pRecords.length;
-  const maxStreak = schedules.length > 0 || records.length > 0 ? getConsecutiveStreak(player.id, records, schedules) : 0;
+  const maxStreak = schedules.length > 0 || records.length > 0 ? getConsecutiveStreak(player.id, records, schedules, player) : 0;
   const invitedGuests = allPlayers.length > 0
     ? allPlayers.filter(pl => pl.group === '게스트' && pl.stars_type === player.name).length
     : 0;
@@ -1682,7 +1653,7 @@ const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose, darkMo
   );
 };
 
-const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, onClose, darkMode }) => {
+const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatches, onClose, darkMode }) => {
   if (!player) return null;
   const theme = getTheme(darkMode);
   const history = records
@@ -1758,7 +1729,7 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
     const firstDay = new Date(y, m - 1, 1).getDay();
     const daysInMonth = new Date(y, m, 0).getDate();
     const clubMatchDates = new Set(
-      [...schedules.map(s => s.date), ...records.map(r => r.date)]
+      [...schedules.filter(s=>ccEligible(s,player)).map(s => s.date)]
         .filter(d => d && String(d).startsWith(calMonth))
     );
     const myMonthRecs = {};
@@ -1793,7 +1764,7 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
       goals: attendedList.reduce((s, r) => s + Number(r.goals || 0), 0),
       assists: attendedList.reduce((s, r) => s + Number(r.assists || 0), 0)
     };
-  }, [calMonth, schedules, records, player.id]);
+  }, [calMonth, schedules, records, player]);
 
   const chartData = [
     { subject: '밸런스', A: player.balance, fullMark: 10 },
@@ -1835,6 +1806,8 @@ const PlayerDetailModal = ({ player, players, records, schedules, totalMatches, 
             />
 
             <div className="space-y-3">
+              <CCMedals ctx={ctx} player={player}/>
+              <div className="cc-note my-2">{['position','style','foot','keeper','intensity'].map(k=>player.ccProfile?.[k] && (k==='keeper'?'키퍼 ':'')+player.ccProfile[k]).filter(Boolean).join(' · ')}</div>
               {/* 핵심 지표 4칸 */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div className={`${theme.subcard} p-3.5 text-center`}>
@@ -2258,7 +2231,7 @@ const PlayerCompareModal = ({ players, records, schedules, onClose, darkMode }) 
   const getSummary = (p) => {
     if (!p) return null;
     const pRecs = records.filter(r => r.player_id === p.id);
-    const totalMatches = new Set(records.map(r => r.date)).size;
+    const totalMatches = ccDenom(schedules,p);
     return {
       lv: calculateDynamicLevel(p, records, schedules, players),
       baseLv: calculateLevel(p),
@@ -2390,10 +2363,11 @@ export default function FutsalCloudApp() {
   };
   const theme = getTheme(darkMode);
 
-  const [players, setPlayers] = useState([]);
-  const [records, setRecords] = useState([]);
-  const [schedules, setSchedules] = useState([]);
-
+  const shared = useCCStore(activeTab);
+  const {players,pool:records,schedules,completed,isAdmin}=shared;
+  const [ccRules,setCCRules]=useState({});
+  const [ccMode,setCCMode]=useState('밸런스');
+  const [ccPins,setCCPins]=useState({});
   const [selectedDate, setSelectedDate] = useState(getTodayDateString());
   const [matchTimeStart, setMatchTimeStart] = useState('20:00');
   const [matchTimeEnd, setMatchTimeEnd] = useState('22:00');
@@ -2423,74 +2397,15 @@ export default function FutsalCloudApp() {
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [swapSource, setSwapSource] = useState(null); // { player, teamNo }
 
-  // 참가비 입금 확인 · 지각 체크 (날짜별 로컬 캐시 + DB 선택 동기화)
-  const [checkStatusMap, setCheckStatusMap] = useState({});
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const raw = localStorage.getItem(`chong2_check_${selectedDate}`);
-      const parsed = raw ? JSON.parse(raw) : {};
-      // DB에 is_paid / is_late 컬럼이 있으면 병합
-      const dayRecords = records.filter(r => r.date === selectedDate);
-      const merged = { ...parsed };
-      dayRecords.forEach(r => {
-        if (typeof r.is_paid === 'boolean' || typeof r.is_late === 'boolean') {
-          merged[r.player_id] = {
-            paid: typeof r.is_paid === 'boolean' ? r.is_paid : (merged[r.player_id]?.paid || false),
-            late: typeof r.is_late === 'boolean' ? r.is_late : (merged[r.player_id]?.late || false),
-          };
-        }
-      });
-      setCheckStatusMap(merged);
-    } catch {
-      setCheckStatusMap({});
-    }
-  }, [selectedDate, records]);
-
-  const toggleCheckStatus = async (pid, field) => {
-    const current = checkStatusMap[pid] || { paid: false, late: false };
-    const updated = { ...current, [field]: !current[field] };
-    const nextMap = { ...checkStatusMap, [pid]: updated };
-    setCheckStatusMap(nextMap);
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(`chong2_check_${selectedDate}`, JSON.stringify(nextMap));
-    }
-
-    // Supabase에 is_paid / is_late 컬럼이 있는 경우 자동 동기화 (없어도 오류 무시)
-    const dbField = field === 'paid' ? 'is_paid' : 'is_late';
-    try {
-      await supabase
-        .from('match_records')
-        .update({ [dbField]: updated[field] })
-        .eq('date', selectedDate)
-        .eq('player_id', pid);
-    } catch {
-      // optional columns
-    }
-  };
-
+  const checkStatusMap=useMemo(()=>Object.fromEntries(records.filter(r=>r.date===selectedDate).map(r=>[r.player_id,{paid:r.is_paid,late:r.is_late}])),[records,selectedDate]);
+  const toggleCheckStatus=(pid,field)=>field==='paid'?shared.setPaid(pid,selectedDate,!checkStatusMap[pid]?.paid):shared.run('check',{pid,date:selectedDate,value:checkStatusMap[pid]?.late?'present':'late'});
   // --- 전광판 및 타이머 상태 + 실시간 득점자 연동 ---
-  const [scoreTeam1, setScoreTeam1] = useState(0);
-  const [scoreTeam2, setScoreTeam2] = useState(0);
-  const [liveTeamA, setLiveTeamA] = useState(1);
-  const [liveTeamB, setLiveTeamB] = useState(2);
-  const [linkLiveToDB, setLinkLiveToDB] = useState(true);
-  const [liveGoalModal, setLiveGoalModal] = useState({ open: false, slot: 1, teamNo: 1 });
-  const [liveScorerId, setLiveScorerId] = useState('');
-  const [liveAssisterId, setLiveAssisterId] = useState('');
-  const [liveGoalEvents, setLiveGoalEvents] = useState([]);
-  const [liveRounds, setLiveRounds] = useState([]);
-  const [localRosterStats, setLocalRosterStats] = useState({});
-  const [liveToast, setLiveToast] = useState('');
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const [urgentNotice, setUrgentNotice] = useState({ text: '', type: 'info', updatedAt: '' });
+  const urgentNotice = shared.get('notice','global',{ text: '', type:'info', updatedAt:'' });
   const [showNoticeEditor, setShowNoticeEditor] = useState(false);
   const [noticeDraft, setNoticeDraft] = useState({ text: '', type: 'info' });
-  const [liveSchedule, setLiveSchedule] = useState([]);
-  const [teamBibColors, setTeamBibColors] = useState({});
   const [myPlayerId, setMyPlayerId] = useState('');
   const [editingMyProfile, setEditingMyProfile] = useState(false);
   const [venuePresets, setVenuePresets] = useState([]);
@@ -2513,9 +2428,6 @@ export default function FutsalCloudApp() {
   const [awardMode, setAwardMode] = useState('season'); // 'season' | 'month'
   const [awardYear, setAwardYear] = useState(() => String(new Date().getFullYear()));
   const [awardMonth, setAwardMonth] = useState(() => String(new Date().getMonth() + 1).padStart(2, '0'));
-  const [timerSeconds, setTimerSeconds] = useState(900); // 15분
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
-
   // --- 미니 포메이션 보드 상태 ---
   const [formations, setFormations] = useState({});
   const [tacticalArrows, setTacticalArrows] = useState({});
@@ -2551,70 +2463,6 @@ export default function FutsalCloudApp() {
     };
   }, [activeTab]);
 
-  useEffect(() => {
-    let hiddenTime = null;
-    const handleVisibilityChange = () => {
-      if (document.hidden) hiddenTime = Date.now();
-      else if (hiddenTime && isTimerRunning) {
-        const passedSeconds = Math.floor((Date.now() - hiddenTime) / 1000);
-        setTimerSeconds(prev => {
-          const newTime = prev - passedSeconds;
-          return newTime > 0 ? newTime : 0;
-        });
-        hiddenTime = null;
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [isTimerRunning]);
-
-  useEffect(() => {
-    let interval = null;
-    if (isTimerRunning && timerSeconds > 0) {
-      interval = setInterval(() => setTimerSeconds(prev => prev - 1), 1000);
-    } else if (isTimerRunning && timerSeconds === 0) {
-      setIsTimerRunning(false);
-      try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioContext();
-        const playRealWhistle = (startTime, duration) => {
-          const osc1 = ctx.createOscillator();
-          const osc2 = ctx.createOscillator();
-          const gainNode = ctx.createGain();
-          osc1.connect(gainNode);
-          osc2.connect(gainNode);
-          gainNode.connect(ctx.destination);
-
-          const baseFreq = 2600;
-          osc1.type = 'triangle';
-          osc2.type = 'sine';
-          osc1.frequency.setValueAtTime(baseFreq - 300, startTime);
-          osc1.frequency.linearRampToValueAtTime(baseFreq, startTime + 0.05);
-          osc2.frequency.setValueAtTime(baseFreq - 300, startTime);
-          osc2.frequency.linearRampToValueAtTime(baseFreq + 50, startTime + 0.05);
-
-          gainNode.gain.setValueAtTime(0, startTime);
-          gainNode.gain.linearRampToValueAtTime(0.3, startTime + 0.05);
-          gainNode.gain.setValueAtTime(0.3, startTime + duration - 0.05);
-          gainNode.gain.linearRampToValueAtTime(0, startTime + duration);
-
-          osc1.start(startTime);
-          osc2.start(startTime);
-          osc1.stop(startTime + duration);
-          osc2.stop(startTime + duration);
-        };
-
-        const now = ctx.currentTime;
-        playRealWhistle(now, 0.2);
-        playRealWhistle(now + 0.3, 0.2);
-        playRealWhistle(now + 0.6, 1.2);
-      } catch (e) {
-        console.error('오디오 재생 오류', e);
-      }
-    }
-    return () => clearInterval(interval);
-  }, [isTimerRunning, timerSeconds]);
-
   const defaultNewPlayer = {
     name: '', gender: '남성', group: '일반',
     stars_type: '연납형', payment_date: getTodayDateString(), expire_date: '',
@@ -2644,8 +2492,9 @@ export default function FutsalCloudApp() {
   const [filterGender, setFilterGender] = useState('all');
   const [sortConfig, setSortConfig] = useState({ key: 'dynamic_level', direction: 'desc' });
 
-  const [isAdmin, setIsAdmin] = useState(false);
+
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [showEasy,setShowEasy]=useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -2662,13 +2511,8 @@ export default function FutsalCloudApp() {
       }
       try {
         const dismissedVer = localStorage.getItem('chong2_update_dismissed');
-        if (dismissedVer !== APP_UPDATE_VERSION) {
+        if (dismissedVer !== APP_UPDATE_VERSION && params.get('vote') !== 'true') {
           setShowUpdateModal(true);
-        }
-        const savedNotice = localStorage.getItem('chong2_urgent_notice');
-        if (savedNotice) {
-          const parsed = JSON.parse(savedNotice);
-          if (parsed && typeof parsed.text === 'string') setUrgentNotice(parsed);
         }
         const savedMyId = localStorage.getItem('chong2_my_player_id');
         if (savedMyId) setMyPlayerId(savedMyId);
@@ -2696,24 +2540,6 @@ export default function FutsalCloudApp() {
     }
     return () => clearInterval(tickId);
   }, []);
-
-  // 날짜별 전광판 라운드 기록 로드
-  useEffect(() => {
-    if (typeof window === 'undefined' || !selectedDate) return;
-    try {
-      const savedRounds = localStorage.getItem(`chong2_rounds_${selectedDate}`);
-      setLiveRounds(savedRounds ? JSON.parse(savedRounds) : []);
-      const savedBibs = localStorage.getItem(`chong2_bibs_${selectedDate}`);
-      setTeamBibColors(savedBibs ? JSON.parse(savedBibs) : {});
-      const savedSched = localStorage.getItem(`chong2_schedule_${selectedDate}`);
-      setLiveSchedule(savedSched ? JSON.parse(savedSched) : []);
-    } catch (e) {
-      setLiveRounds([]);
-      setTeamBibColors({});
-      setLiveSchedule([]);
-    }
-    setLocalRosterStats({});
-  }, [selectedDate]);
 
   const formatKakaoDate = (dateStr) => {
     if (!dateStr) return { m: '', d: '', day: '' };
@@ -2763,7 +2589,7 @@ export default function FutsalCloudApp() {
     }
 
     if (window.Kakao && window.Kakao.isInitialized()) {
-      const magicLinkUrl = `${window.location.origin}${window.location.pathname}?date=${selectedDate}`;
+      const magicLinkUrl = `${window.location.origin}${window.location.pathname}?vote=true&date=${selectedDate}`;
       const text = getShareText(shareTemplate);
       window.Kakao.Share.sendDefault({
         objectType: 'text',
@@ -2794,34 +2620,31 @@ export default function FutsalCloudApp() {
     }
   };
 
-  useEffect(() => {
-    const checkUser = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      setIsAdmin(!!session);
-    };
-    checkUser();
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      setIsAdmin(!!session);
-      if (!session && (activeTab === 'attendance' || activeTab === 'members')) {
-        setActiveTab('dashboard');
-      }
-    });
-    return () => authListener.subscription.unsubscribe();
-  }, [activeTab]);
-
   const fetchData = async () => {
-    setLoading(true);
-    const { data: pData } = await supabase.from('players').select('*');
-    if (pData) setPlayers(pData);
-    const { data: rData } = await supabase.from('match_records').select('*');
-    if (rData) setRecords(rData);
-    const { data: sData } = await supabase.from('match_schedules').select('*').order('date', { ascending: true });
-    if (sData) setSchedules(sData);
-    setLoading(false);
+    setLoading(true);try {await shared.refresh();} finally {setLoading(false);}
   };
-
-  useEffect(() => { fetchData(); }, []);
-
+  const cc={...shared,openEasy:()=>setShowEasy(true),openNotes:()=>setShowUpdateModal(true),selectedDate,setSelectedDate,darkMode,navigate:setActiveTab,
+    openSchedule:(d,start,end)=>{
+      handleScheduleDateChange(d); setMatchTimeStart(start);setMatchTimeEnd(end);
+      setDeadlineTime(start>'18:00'?'18:00':start);
+      setActiveTab('attendance');
+    },
+    openVote:d=>{ setSelectedDate(d);setShowVoteModal(true); },
+    finish:()=>handleCompleteMatch()
+  };
+  const ruleText=JSON.stringify(schedules.find(s=>s.date===selectedDate)?.cc_rules||{});
+  useEffect(()=>{setCCRules(JSON.parse(ruleText));},[ruleText,selectedDate]);
+  useEffect(()=>{setCCPins({});setSwapSource(null);setTradePlayerA('');setTradePlayerB('');setFormations({});setTacticalArrows({});},[selectedDate]);
+  useEffect(()=>{if(cc.me){setEditingMyProfile(false);setShowEasy(false);}},[cc.me?.id]);
+  useEffect(()=>{if(cc.user)setShowEasy(false);},[cc.user]);
+  useEffect(()=>{if(!isAdmin && (activeTab==='attendance'||activeTab==='members'))setActiveTab('dashboard');},[isAdmin,activeTab]);
+  const ccRow = id => shared.records.find(r=>ccSame(r.player_id,id)&&r.date===selectedDate);
+  useEffect(() => {
+    if(!isInitialized && schedules.length && new URLSearchParams(window.location.search).get('vote')==='true'){
+      const requested=new URLSearchParams(window.location.search).get('date');
+      if(schedules.some(s=>s.date===requested&&!s.is_completed))setShowVoteModal(true);
+    }
+  },[isInitialized,schedules]);
   useEffect(() => {
     if (isInitialized || schedules.length === 0) return;
 
@@ -2831,7 +2654,7 @@ export default function FutsalCloudApp() {
     let initialSchedule = null;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const requestedDate = params.get('vote') === 'true' ? params.get('date') : null;
+      const requestedDate = params.get('date');
       if (requestedDate) initialSchedule = schedules.find(s => s.date === requestedDate) || null;
     }
 
@@ -2858,7 +2681,6 @@ export default function FutsalCloudApp() {
   }, [schedules, isInitialized]);
 
   useEffect(() => {
-    if (!isInitialized) return;
     const schedule = schedules.find(s => s.date === selectedDate);
     if (!schedule) return;
 
@@ -2907,7 +2729,12 @@ export default function FutsalCloudApp() {
 
   const handleSaveSchedule = async () => {
     if (!isAdmin) return;
-
+    if(!selectedDate||!matchTimeStart||!matchTimeEnd||!deadlineDate||!deadlineTime)return alert('경기 날짜와 시간을 모두 입력하세요.');
+    const minimum=ccMinimum(ccRules.minimum);
+    if(minimum===null)return alert('최소 시작 인원은 0부터 999 사이의 정수로 설정하세요.');
+    const rulesToSave={...ccRules,minimum};
+    for(const key of ['cap','men','women','guests','queue']) delete rulesToSave[key];
+    if(ccRules.priority&&ccRules.priority>=deadlineDate+'T'+deadlineTime)return alert('우선 신청 종료를 투표 마감 전으로 설정하세요.');
     const normalizedLocation = formatMatchLocation(matchLocationQuery, matchLocationDetail);
 
     const { error } = await supabase.from('match_schedules').upsert({
@@ -2920,8 +2747,8 @@ export default function FutsalCloudApp() {
       deadline_time: deadlineTime,
       has_party: hasParty,
       party_location: partyLocation,
-      party_guests: partyGuestsText
-    });
+      party_guests: partyGuestsText, cc_rules:rulesToSave
+    },{onConflict:"date"});
 
     if (!error) {
       setMatchLocation(normalizedLocation);
@@ -2929,7 +2756,7 @@ export default function FutsalCloudApp() {
       fetchData();
     } else {
       console.error('일정 저장 오류:', error);
-      alert('일정 등록에 실패했습니다. Supabase에 location / vote_gender 컬럼이 추가되어 있는지 확인해주세요.');
+      alert('일정 등록 실패 · '+error.message);
     }
   };
 
@@ -2941,7 +2768,7 @@ export default function FutsalCloudApp() {
         gender: p.gender, goals: 0, assists: 0, attendance: 0
       };
     });
-    records.forEach(r => {
+    completed.forEach(r => {
       if (stats[r.player_id]) {
         stats[r.player_id].goals += r.goals;
         stats[r.player_id].assists += r.assists;
@@ -2949,14 +2776,14 @@ export default function FutsalCloudApp() {
       }
     });
     return stats;
-  }, [players, records]);
+  }, [players, completed]);
 
   const allTimePlayersArray = useMemo(
     () => Object.values(playerStats).filter(p => p.group !== '게스트'),
     [playerStats]
   );
 
-  const clubTopCombos = useMemo(() => getClubTopCombos(players, records), [players, records]);
+  const clubTopCombos = useMemo(() => getClubTopCombos(players, completed), [players, completed]);
 
   const previousGameMVPs = useMemo(() => {
     const completedMatches = schedules
@@ -2965,7 +2792,7 @@ export default function FutsalCloudApp() {
     if (completedMatches.length === 0) return null;
 
     const prevDate = completedMatches[completedMatches.length - 1].date;
-    const prevRecords = records.filter(r => r.date === prevDate);
+    const prevRecords = completed.filter(r => r.date === prevDate);
     const playersWithStats = prevRecords.map(r => {
       const pStat = playerStats[r.player_id] || { attendance: 0, name: 'Unknown' };
       return { ...pStat, goals: r.goals || 0, assists: r.assists || 0 };
@@ -2976,7 +2803,7 @@ export default function FutsalCloudApp() {
 
     if (!topScorers[0] || !topAssists[0]) return null;
     return { date: prevDate, topScorer: topScorers[0], topAssist: topAssists[0] };
-  }, [records, playerStats, schedules]);
+  }, [completed, playerStats, schedules]);
 
   const upcomingSchedules = useMemo(() => {
     const todayStr = getTodayDateString();
@@ -2994,8 +2821,8 @@ export default function FutsalCloudApp() {
     if (error) {
       alert('로그인 실패: 이메일과 비밀번호를 확인해주세요.');
     } else {
-      alert('운영진으로 로그인되었습니다.');
-      setShowLoginModal(false);
+
+      await shared.refresh(); setShowLoginModal(false);
       setLoginEmail('');
       setLoginPassword('');
     }
@@ -3026,186 +2853,32 @@ export default function FutsalCloudApp() {
         });
       });
     } catch (e) {}
-    setIsAdmin(false);
+    setActiveTab("dashboard"); setDetailPlayer(null);setShowVoteModal(false);
     if (activeTab === 'attendance' || activeTab === 'members') {
       setActiveTab('dashboard');
     }
   };
 
-  const handleToggleAttendance = async (pid) => {
-    const isVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
-    if (isVoteClosed && !isAdmin) {
-      return alert('⏰ 투표 시간이 마감되었습니다!\n지각이나 불참 등 변동 사항은 카톡방이나 운영진에게 문의해주세요.');
-    }
-
-    const isAttending = tempAttendance.includes(pid);
-    const playerInfo = players.find(p => p.id === pid);
-    const playerName = playerInfo ? playerInfo.name : '알수없음';
-
-    if (!isAttending && playerInfo && !isPlayerAllowedForVote(playerInfo)) {
-      return alert(`🚫 이번 경기는 ${getVoteTargetLabel()} 투표할 수 있습니다.`);
-    }
-
-    const confirmMsg = isAttending
-      ? `[${playerName}]님, 이번 경기 참석을 '취소' 하시겠습니까?`
-      : `[${playerName}]님, 이번 경기에 '참석'으로 투표하시겠습니까?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
-    if (isAttending) {
-      setTempAttendance(prev => prev.filter(id => id !== pid));
-      setRecords(prev => prev.filter(r => !(r.date === selectedDate && r.player_id === pid)));
-      const { error } = await supabase.from('match_records').delete().eq('date', selectedDate).eq('player_id', pid);
-      if (!error) await supabase.from('vote_logs').insert([{ match_date: selectedDate, player_name: playerName, action: '투표 취소' }]);
-    } else {
-      setTempAttendance(prev => [...prev, pid]);
-      setRecords(prev => [...prev, { date: selectedDate, player_id: pid, team: 0, goals: 0, assists: 0, party_attendance: false }]);
-      const { error } = await supabase.from('match_records').insert([{ date: selectedDate, player_id: pid, party_attendance: false }]);
-      if (!error) await supabase.from('vote_logs').insert([{ match_date: selectedDate, player_name: playerName, action: '경기 참석' }]);
-    }
+  const handleToggleAttendance = async pid=>{
+    const row=ccRow(pid), p=players.find(p=>p.id===pid);
+    const cancelling=row && row.cc_status!=='expired';
+    if(!p || !window.confirm(p.name+' · '+(cancelling?'현재 신청을 취소할까요?':'참가를 신청할까요?')))return;
+    const result=await cc.run(cancelling?'cancel':'join',{date:selectedDate,pid});
+    if(result==='offered')alert('참가 신청을 접수했어요. 기한 내 입금 후 운영진 확인을 받아 주세요.');
   };
-
-  const handleToggleParty = async (pid) => {
-    const isVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
-    if (isVoteClosed && !isAdmin) {
-      return alert('⏰ 투표 시간이 마감되었습니다!\n지각이나 불참 등 변동 사항은 카톡방이나 운영진에게 문의해주세요.');
-    }
-
-    const isMatchAttending = tempAttendance.includes(pid);
-    if (!isMatchAttending) return alert('경기 투표를 먼저 완료해주세요!');
-
-    const recordIndex = records.findIndex(r => r.date === selectedDate && r.player_id === pid);
-    if (recordIndex === -1) return;
-
-    const newStatus = !(records[recordIndex].party_attendance || false);
-    const playerName = players.find(p => p.id === pid)?.name || '알수없음';
-
-    const confirmMsg = newStatus
-      ? `[${playerName}]님, 뒷풀이에 '참석' 하시겠습니까?`
-      : `[${playerName}]님, 뒷풀이 참석을 '취소' 하시겠습니까?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
-    const newRecords = [...records];
-    newRecords[recordIndex].party_attendance = newStatus;
-    setRecords(newRecords);
-
-    const { error } = await supabase
-      .from('match_records')
-      .update({ party_attendance: newStatus })
-      .eq('date', selectedDate)
-      .eq('player_id', pid);
-    if (!error) {
-      await supabase.from('vote_logs').insert([
-        { match_date: selectedDate, player_name: playerName, action: newStatus ? '뒷풀이 참석' : '뒷풀이 취소' }
-      ]);
-    }
+  const handleToggleParty=async pid=>{
+    const value=!ccRow(pid)?.party_attendance;
+    if(confirm(value?'뒤풀이에 참석할까요?':'뒤풀이 참석을 취소할까요?'))await cc.run('party',{date:selectedDate,pid,value});
   };
-
-  const handleAddPartyGuest = async () => {
-    const isVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
-    if (isVoteClosed && !isAdmin) {
-      return alert('⏰ 투표 시간이 마감되었습니다!\n지각이나 불참 등 변동 사항은 카톡방이나 운영진에게 문의해주세요.');
-    }
-
-    if (!partyGuestInput.trim()) return;
-    const currentGuests = partyGuestsText ? partyGuestsText.split(',').filter(Boolean) : [];
-    currentGuests.push(partyGuestInput.trim());
-    const newGuestsText = currentGuests.join(',');
-
-    const { error } = await supabase
-      .from('match_schedules')
-      .update({ party_guests: newGuestsText })
-      .eq('date', selectedDate);
-    if (!error) {
-      setPartyGuestsText(newGuestsText);
-      setPartyGuestInput('');
-      await supabase.from('vote_logs').insert([
-        { match_date: selectedDate, player_name: partyGuestInput.trim(), action: '뒷풀이 전용 참석' }
-      ]);
-      fetchData();
-    }
+  const handleAddPartyGuest=async()=>{
+    if(partyGuestInput.trim()&&await cc.run('partyadd',{date:selectedDate,value:partyGuestInput.trim()}))setPartyGuestInput('');
   };
-
-  const handleRemovePartyGuest = async (guestName) => {
-    const currentGuests = partyGuestsText ? partyGuestsText.split(',').filter(Boolean) : [];
-    const newGuestsText = currentGuests.filter(g => g !== guestName).join(',');
-
-    const { error } = await supabase
-      .from('match_schedules')
-      .update({ party_guests: newGuestsText })
-      .eq('date', selectedDate);
-    if (!error) {
-      setPartyGuestsText(newGuestsText);
-      await supabase.from('vote_logs').insert([
-        { match_date: selectedDate, player_name: guestName, action: '뒷풀이 전용 취소' }
-      ]);
-      fetchData();
-    }
+  const handleRemovePartyGuest=async value=>{if(confirm(value+' 님을 뒤풀이에서 제외할까요?'))await cc.run('partyremove',{date:selectedDate,value})};
+  const handleAddGuest=async e=>{
+    e.preventDefault();setLoading(true);
+    const st=await cc.run('guest',{date:selectedDate,body:guestForm});setLoading(false);
+    if(st){alert('게스트 · '+ccStatusName[st]);setShowGuestModal(false);setGuestForm({name:'',gender:'남성',inviter:'',level:5});}
   };
-
-  const handleAddGuest = async (e) => {
-    e.preventDefault();
-    const isVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
-    if (isVoteClosed && !isAdmin) return alert('⏰ 투표 시간이 마감되었습니다!');
-    if (!guestForm.name) return;
-
-    const guestAllowed = voteGender === 'all' || guestForm.gender === voteGender;
-    if (!guestAllowed) {
-      return alert(`🚫 이번 경기는 ${getVoteTargetLabel()} 투표할 수 있습니다. 게스트 성별을 확인해주세요.`);
-    }
-    setLoading(true);
-
-    const { data: existingGuests } = await supabase
-      .from('players')
-      .select('*')
-      .eq('group', '게스트')
-      .eq('name', guestForm.name);
-    let guestId = null;
-
-    if (existingGuests && existingGuests.length > 0) {
-      guestId = existingGuests[0].id;
-      await supabase
-        .from('players')
-        .update({ payment_date: selectedDate, stars_type: guestForm.inviter || existingGuests[0].stars_type })
-        .eq('id', guestId);
-    } else {
-      const newGuestPayload = {
-        name: guestForm.name,
-        gender: guestForm.gender,
-        group: '게스트',
-        stars_type: guestForm.inviter || null,
-        payment_date: selectedDate,
-        level: guestForm.level,
-        balance: guestForm.level,
-        passing: guestForm.level,
-        dribble: guestForm.level,
-        shooting: guestForm.level,
-        touch: guestForm.level,
-        stamina: guestForm.level,
-        manner_score: 100,
-        yellow_cards: 0
-      };
-      const { data: newGuestData } = await supabase.from('players').insert([newGuestPayload]).select();
-      if (newGuestData) guestId = newGuestData[0].id;
-    }
-
-    if (guestId) {
-      const { error } = await supabase
-        .from('match_records')
-        .insert([{ date: selectedDate, player_id: guestId, team: 0, goals: 0, assists: 0, party_attendance: false }]);
-      if (!error) {
-        alert('게스트가 성공적으로 투표 명단에 올라갔습니다!');
-        await supabase.from('vote_logs').insert([
-          { match_date: selectedDate, player_name: guestForm.name, action: '게스트 투표(경기)' }
-        ]);
-      }
-    }
-    setShowGuestModal(false);
-    setGuestForm({ name: '', gender: '남성', inviter: '', level: 5 });
-    fetchData();
-  };
-
   const handleClearGuests = async () => {
     if (!window.confirm('저장된 모든 [게스트] 데이터를 영구 삭제하시겠습니까?')) return;
     setLoading(true);
@@ -3316,7 +2989,9 @@ export default function FutsalCloudApp() {
       payload.expire_date = null;
     }
 
-    const { error } = await supabase.from('players').insert([payload]);
+    const { data:added, error } = await supabase.from('players').insert([payload]).select('id').single();
+    if(error)return alert(error.message);
+    if(added)await cc.put('profile',added.id,{join:getTodayDateString()});
     if (!error) {
       alert('등록되었습니다.');
       fetchData();
@@ -3327,7 +3002,7 @@ export default function FutsalCloudApp() {
   const handleDeletePlayer = async (id) => {
     if (!isAdmin) return alert('운영진만 가능합니다.');
     if (window.confirm('삭제하시겠습니까?')) {
-      await supabase.from('players').delete().eq('id', id);
+      const {error}=await supabase.from('players').delete().eq('id',id); if(error)return alert(error.message);
       fetchData();
     }
   };
@@ -3386,11 +3061,11 @@ export default function FutsalCloudApp() {
     fetchData();
   };
 
-  const totalMatchCount = useMemo(() => new Set(records.map(r => r.date)).size, [records]);
+  const totalMatchCount = schedules.filter(s=>s.is_completed).length;
 
   const attendanceTrendData = useMemo(() => {
     const trend = {};
-    records.forEach(r => {
+    completed.forEach(r => {
       if (!trend[r.date]) trend[r.date] = 0;
       trend[r.date]++;
     });
@@ -3398,7 +3073,7 @@ export default function FutsalCloudApp() {
       .sort()
       .slice(-10)
       .map(date => ({ date: date.slice(5), '참석 인원': trend[date] }));
-  }, [records]);
+  }, [completed]);
 
   const pieColors = ['#2563EB', '#10B981', '#F59E0B', '#EF4444'];
 
@@ -3443,7 +3118,7 @@ export default function FutsalCloudApp() {
       let ddayStr = '';
       if (dday !== null) ddayStr = dday < 0 ? '만료됨' : `D-${dday}`;
       const att = playerStats[p.id]?.attendance || 0;
-      const rate = totalMatchCount > 0 ? Math.round((att / totalMatchCount) * 100) : 0;
+      const rate = ccDenom(schedules,p) > 0 ? Math.round((att / ccDenom(schedules,p)) * 100) : 0;
       return [p.name, p.gender, p.group || '일반', p.stars_type || '-', p.payment_date || '-', p.expire_date || '-', ddayStr, att, rate].join(',');
     });
     const csvContent = '\uFEFF' + headers.join(',') + '\n' + rows.join('\n');
@@ -3470,11 +3145,11 @@ export default function FutsalCloudApp() {
     const playerRows = memberPlayers
       .map(p => {
         const stat = playerStats[p.id] || { goals: 0, assists: 0, attendance: 0 };
-        const attendanceRate = totalMatchCount > 0
-          ? Math.round((stat.attendance / totalMatchCount) * 100)
+        const attendanceRate = ccDenom(schedules,p) > 0
+          ? Math.round((stat.attendance / ccDenom(schedules,p)) * 100)
           : 0;
 
-        const ratedRecords = records.filter(r =>
+        const ratedRecords = completed.filter(r =>
           r.player_id === p.id &&
           Number(r.performance_rating) >= 1 &&
           Number(r.performance_rating) <= 5
@@ -3492,8 +3167,8 @@ export default function FutsalCloudApp() {
           '회원 구분': p.group || '일반',
           '회원 유형': p.stars_type || '-',
           '기본 레벨': calculateLevel(p),
-          '자동 레벨': calculateDynamicLevel(p, records, schedules, players),
-          '자동 보정치': Number((calculateDynamicLevel(p, records, schedules, players) - calculateLevel(p)).toFixed(2)),
+          '자동 레벨': calculateDynamicLevel(p, completed, schedules, players),
+          '자동 보정치': Number((calculateDynamicLevel(p, completed, schedules, players) - calculateLevel(p)).toFixed(2)),
           '밸런스': Number(p.balance || 0),
           '패스': Number(p.passing || 0),
           '드리블': Number(p.dribble || 0),
@@ -3514,7 +3189,7 @@ export default function FutsalCloudApp() {
       })
       .sort((a, b) => b['출전 횟수'] - a['출전 횟수'] || b['자동 레벨'] - a['자동 레벨'] || a['이름'].localeCompare(b['이름']));
 
-    const recordRows = records
+    const recordRows = completed
       .map(r => {
         const p = players.find(pl => pl.id === r.player_id);
         if (!p) return null;
@@ -3556,110 +3231,19 @@ export default function FutsalCloudApp() {
     XLSX.writeFile(wb, `총총FC_선수통계_${getTodayDateString()}.xlsx`);
   };
 
-  const generateTeams = async () => {
-    const currentDayRecords = records.filter(r => r.date === selectedDate);
-    if (!currentDayRecords.length) return alert('참여 인원이 없습니다.');
-    if (!window.confirm('팀을 새로 배정하시겠습니까? (기존 배정 초기화)\n* 초대자와 게스트는 무조건 같은 팀으로 배정됩니다.')) return;
-
-    const currentDayPlayerIds = currentDayRecords.map(r => r.player_id);
-    const attendedPlayers = players
-      .filter(p => currentDayPlayerIds.includes(p.id))
-      .map(p => ({ ...p, effectiveLevel: calculateDynamicLevel(p, records, schedules, players) }));
-    const noise = () => Math.random() * 0.5 - 0.25;
-
-    const bundles = [];
-    const processedIds = new Set();
-    const regulars = attendedPlayers.filter(p => p.group !== '게스트');
-    const guests = attendedPlayers.filter(p => p.group === '게스트');
-
-    regulars.forEach(inviter => {
-      const myGuests = guests.filter(g => g.stars_type === inviter.name);
-      if (myGuests.length > 0) {
-        const bundle = [inviter, ...myGuests];
-        bundles.push(bundle);
-        bundle.forEach(b => processedIds.add(b.id));
-      }
-    });
-
-    const singles = attendedPlayers.filter(p => !processedIds.has(p.id));
-    const singleFemales = singles.filter(p => p.gender === '여성').sort((a, b) => (b.effectiveLevel + noise()) - (a.effectiveLevel + noise()));
-    const singleMales = singles.filter(p => p.gender === '남성').sort((a, b) => (b.effectiveLevel + noise()) - (a.effectiveLevel + noise()));
-
-    const teams = Array.from({ length: teamCount }, () => []);
-    bundles.sort((a, b) => b.reduce((s, p) => s + p.effectiveLevel, 0) - a.reduce((s, p) => s + p.effectiveLevel, 0));
-
-    bundles.forEach(bundle => {
-      let targetIdx = 0;
-      let minSum = Infinity;
-      const minSize = Math.min(...teams.map(t => t.length));
-      const candidates = teams.map((t, i) => t.length === minSize ? i : -1).filter(i => i !== -1);
-      for (let idx of (candidates.length > 0 ? candidates : [0])) {
-        const sum = teams[idx].reduce((acc, curr) => acc + curr.effectiveLevel, 0);
-        if (sum < minSum) {
-          minSum = sum;
-          targetIdx = idx;
-        }
-      }
-      teams[targetIdx].push(...bundle);
-    });
-
-    singleFemales.forEach(p => {
-      const minSize = Math.min(...teams.map(t => t.length));
-      const candidates = teams.map((t, i) => t.length === minSize ? i : -1).filter(i => i !== -1);
-      let targetIdx = candidates[0];
-      let minSum = Infinity;
-      for (let idx of candidates) {
-        const sum = teams[idx].reduce((acc, curr) => acc + curr.effectiveLevel, 0);
-        if (sum < minSum) {
-          minSum = sum;
-          targetIdx = idx;
-        }
-      }
-      teams[targetIdx].push(p);
-    });
-
-    singleMales.forEach(p => {
-      const minSize = Math.min(...teams.map(t => t.length));
-      const candidates = teams.map((t, i) => t.length === minSize ? i : -1).filter(i => i !== -1);
-      let targetIdx = candidates[0];
-      let minSum = Infinity;
-      for (let idx of candidates) {
-        const sum = teams[idx].reduce((acc, curr) => acc + curr.effectiveLevel, 0);
-        if (sum < minSum) {
-          minSum = sum;
-          targetIdx = idx;
-        }
-      }
-      teams[targetIdx].push(p);
-    });
-
-    const updatePromises = [];
-    teams.forEach((team, idx) => {
-      team.forEach(p => {
-        const promise = supabase
-          .from('match_records')
-          .update({ team: idx + 1 })
-          .eq('date', selectedDate)
-          .eq('player_id', p.id);
-        updatePromises.push(promise);
-      });
-    });
-
-    await Promise.all(updatePromises);
-    setFormations({});
-    alert('팀 배정 완료!');
-    fetchData();
+  const generateTeams=async()=>{
+    let teams;
+    try{teams=ccBuildTeams(cc,Number(teamCount),ccMode,ccPins);}catch(e){return alert(e.message);}
+    const lines=teams.map((t,i)=>'팀 '+(i+1)+' · 평균 '+(t.reduce((a,p)=>a+p.lv,0)/t.length).toFixed(2)+' · 여성 '+t.filter(p=>p.gender==='여성').length+'명 · 키퍼 '+t.filter(p=>['선호','가능'].includes(p.ccProfile.keeper)).length+'명\n'+t.map(p=>p.name).join(', '));
+    if(!confirm(ccMode+' 우선 배정안을 적용할까요?\n\n'+lines.join('\n\n')))return;
+    if(await cc.run('lineup',{date:selectedDate,body:Object.fromEntries(teams.flatMap((t,i)=>t.map(p=>[p.id,i+1])))}))setFormations({});
   };
-
-  const handleCompleteMatch = async () => {
-    if (!window.confirm('기록 입력을 마치고 경기를 종료하시겠습니까?\n종료 시 홈 화면 메인에 오늘의 MVP가 즉시 공개됩니다! 🏆')) return;
-    const { error } = await supabase.from('match_schedules').update({ is_completed: true }).eq('date', selectedDate);
-    if (!error) {
-      alert('경기가 종료되었습니다! 홈 화면에서 MVP를 확인하세요.');
-      fetchData();
-    } else {
-      alert('경기 종료 처리 중 오류가 발생했습니다.');
-    }
+  const handleCompleteMatch=async()=>{
+    const a=records.filter(r=>r.date===selectedDate);
+    if(a.some(r=>!ccPresent(r))){alert('운영실에서 미확인 선수를 먼저 출석 처리해 주세요.');setActiveTab('hub');return;}
+    const live=cc.get('board',selectedDate,{})?.live;
+    if(live?.started||live?.elapsed||live?.events?.length){alert('전광판에서 라운드를 저장한 후 경기 종료를 눌러주세요.');setActiveTab('live_board');return;}
+    if(confirm('실제 출석 '+a.length+'명으로 경기를 마치고 24시간 시상 투표를 열까요?')&&await cc.run('finish',{date:selectedDate}))setActiveTab('awards');
   };
 
   const handleShowTodayMVP = () => {
@@ -3746,26 +3330,11 @@ export default function FutsalCloudApp() {
   };
 
   // 긴급 공지 저장/삭제
-  const handleSaveUrgentNotice = () => {
-    const next = {
-      text: noticeDraft.text.trim(),
-      type: noticeDraft.type || 'info',
-      updatedAt: new Date().toLocaleDateString('ko-KR')
-    };
-    setUrgentNotice(next);
-    try {
-      if (next.text) localStorage.setItem('chong2_urgent_notice', JSON.stringify(next));
-      else localStorage.removeItem('chong2_urgent_notice');
-    } catch (e) {}
-    setShowNoticeEditor(false);
+  const handleSaveUrgentNotice = async()=>{
+    const next={text:noticeDraft.text.trim(),type:noticeDraft.type||'info',updatedAt:new Date().toISOString()};
+    if(await cc.put('notice','global',next))setShowNoticeEditor(false);
   };
-
-  const handleClearUrgentNotice = () => {
-    setUrgentNotice({ text: '', type: 'info', updatedAt: '' });
-    try { localStorage.removeItem('chong2_urgent_notice'); } catch (e) {}
-    setShowNoticeEditor(false);
-  };
-
+  const handleClearUrgentNotice=async()=>{if(confirm('긴급 공지를 전체 화면에서 내릴까요?'))await cc.del('notice','global');};
   // 실시간 카운트다운 포맷터
   const getCountdownInfo = (dateStr, timeStr) => {
     if (!dateStr || !timeStr) return null;
@@ -3783,115 +3352,10 @@ export default function FutsalCloudApp() {
     return { passed: false, label: `${Math.max(1, mins)}분 남음`, urgent: true };
   };
 
-  // 전광판 팀 로스터에서 선수별 +골 / +어시 즉시 기록
-  const handleQuickRosterRecord = async (slot, teamNo, player, type) => {
-    if (type === 'goal') {
-      if (slot === 1) setScoreTeam1(prev => prev + 1);
-      else setScoreTeam2(prev => prev + 1);
-    }
-
-    const rec = records.find(r => r.date === selectedDate && String(r.player_id) === String(player.id));
-    if (isAdmin && linkLiveToDB && rec) {
-      const payload = type === 'goal'
-        ? { goals: Number(rec.goals || 0) + 1 }
-        : { assists: Number(rec.assists || 0) + 1 };
-      await supabase
-        .from('match_records')
-        .update(payload)
-        .eq('date', selectedDate)
-        .eq('player_id', rec.player_id);
-      fetchData();
-    } else {
-      setLocalRosterStats(prev => {
-        const cur = prev[player.id] || { goals: 0, assists: 0 };
-        return {
-          ...prev,
-          [player.id]: {
-            goals: cur.goals + (type === 'goal' ? 1 : 0),
-            assists: cur.assists + (type === 'assist' ? 1 : 0)
-          }
-        };
-      });
-    }
-
-    setLiveGoalEvents(prev => [
-      {
-        id: Date.now() + Math.random(),
-        time: formatTime(timerSeconds),
-        teamNo,
-        type,
-        scorerName: type === 'goal' ? player.name : null,
-        assisterName: type === 'assist' ? player.name : null
-      },
-      ...prev
-    ]);
-
-    setLiveToast(
-      type === 'goal'
-        ? `⚽ TEAM ${teamNo} ${player.name} 득점 기록!`
-        : `👟 TEAM ${teamNo} ${player.name} 어시스트 기록!`
-    );
-    setTimeout(() => setLiveToast(''), 2200);
-  };
-
-  // 전광판 현재 라운드 저장
-  const handleSaveLiveRound = () => {
-    const nextRoundNo = liveRounds.length + 1;
-    const roundEntry = {
-      id: Date.now(),
-      round: nextRoundNo,
-      teamA: liveTeamA,
-      teamB: liveTeamB,
-      scoreA: scoreTeam1,
-      scoreB: scoreTeam2,
-      events: liveGoalEvents.slice(0, 12),
-      savedAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
-    };
-    const updated = [...liveRounds, roundEntry];
-    setLiveRounds(updated);
-    try {
-      localStorage.setItem(`chong2_rounds_${selectedDate}`, JSON.stringify(updated));
-    } catch (e) {}
-    setScoreTeam1(0);
-    setScoreTeam2(0);
-    setLiveGoalEvents([]);
-    if (liveSchedule.length > 0 && updated.length < liveSchedule.length) {
-      const nextPair = liveSchedule[updated.length];
-      if (nextPair && nextPair.length === 2) {
-        setLiveTeamA(nextPair[0]);
-        setLiveTeamB(nextPair[1]);
-      }
-    }
-    setLiveToast(`🏁 ${nextRoundNo}R (TEAM ${liveTeamA} ${roundEntry.scoreA}:${roundEntry.scoreB} TEAM ${liveTeamB}) 저장 완료!`);
-    setTimeout(() => setLiveToast(''), 2500);
-  };
-
-  // 풀리그 대진표 자동 생성
-  const handleGenerateRoundRobin = () => {
-    const pairs = generateRoundRobinSchedule(availableTeamsToday);
-    setLiveSchedule(pairs);
-    if (pairs.length > 0) {
-      setLiveTeamA(pairs[0][0]);
-      setLiveTeamB(pairs[0][1]);
-    }
-    try {
-      localStorage.setItem(`chong2_schedule_${selectedDate}`, JSON.stringify(pairs));
-    } catch (e) {}
-    setLiveToast(`📋 ${availableTeamsToday.length}팀 풀리그 대진표 (${pairs.length}경기) 생성 완료!`);
-    setTimeout(() => setLiveToast(''), 2500);
-  };
-
-  // 팀 조끼 색상 순환 변경
-  const handleCycleTeamBib = (teamNo) => {
-    const curId = teamBibColors[teamNo] || getDefaultBibId(teamNo);
-    const curIdx = BIB_COLORS.findIndex(b => b.id === curId);
-    const nextId = BIB_COLORS[(curIdx + 1) % BIB_COLORS.length].id;
-    const updated = { ...teamBibColors, [teamNo]: nextId };
-    setTeamBibColors(updated);
-    try {
-      localStorage.setItem(`chong2_bibs_${selectedDate}`, JSON.stringify(updated));
-    } catch (e) {}
-  };
+  const ccBoard = useCCBoard(cc);
+  const liveRounds = ccBoard.state.rounds;
+  const teamBibColors = ccBoard.state.bibs;
+  const handleCycleTeamBib = teamNo => ccBoard.cycle(teamNo);
 
   // 내 프로필 고정 저장
   const handleSelectMyPlayer = (pid) => {
@@ -3995,128 +3459,11 @@ export default function FutsalCloudApp() {
     setTimeout(() => setCopiedRecapText(false), 2000);
   };
 
-  const handleDeleteLiveRound = (roundId) => {
-    const updated = liveRounds.filter(r => r.id !== roundId).map((r, i) => ({ ...r, round: i + 1 }));
-    setLiveRounds(updated);
-    try {
-      localStorage.setItem(`chong2_rounds_${selectedDate}`, JSON.stringify(updated));
-    } catch (e) {}
-  };
-
-  // 전광판 '+' 클릭 → 실시간 득점/어시스트 기록 연동
-  const handleLiveScorePlus = (slot) => {
-    const teamNo = slot === 1 ? liveTeamA : liveTeamB;
-    const teamMembers = records.filter(r => r.date === selectedDate && Number(r.team) === Number(teamNo));
-
-    if (isAdmin && linkLiveToDB && teamMembers.length > 0) {
-      setLiveScorerId('');
-      setLiveAssisterId('');
-      setLiveGoalModal({ open: true, slot, teamNo });
-    } else {
-      if (slot === 1) setScoreTeam1(prev => prev + 1);
-      else setScoreTeam2(prev => prev + 1);
-    }
-  };
-
-  const handleConfirmLiveGoal = async (scoreOnly = false) => {
-    const { slot, teamNo } = liveGoalModal;
-    if (slot === 1) setScoreTeam1(prev => prev + 1);
-    else setScoreTeam2(prev => prev + 1);
-
-    if (!scoreOnly && liveScorerId) {
-      const scorerRec = records.find(r => r.date === selectedDate && String(r.player_id) === String(liveScorerId));
-      const assisterRec = liveAssisterId
-        ? records.find(r => r.date === selectedDate && String(r.player_id) === String(liveAssisterId))
-        : null;
-
-      const ops = [];
-      if (scorerRec) {
-        ops.push(
-          supabase
-            .from('match_records')
-            .update({ goals: Number(scorerRec.goals || 0) + 1 })
-            .eq('date', selectedDate)
-            .eq('player_id', scorerRec.player_id)
-        );
-      }
-      if (assisterRec && String(assisterRec.player_id) !== String(liveScorerId)) {
-        ops.push(
-          supabase
-            .from('match_records')
-            .update({ assists: Number(assisterRec.assists || 0) + 1 })
-            .eq('date', selectedDate)
-            .eq('player_id', assisterRec.player_id)
-        );
-      }
-      if (ops.length > 0) {
-        await Promise.all(ops);
-        fetchData();
-      }
-
-      const scorerName = players.find(p => String(p.id) === String(liveScorerId))?.name || '선수';
-      const assisterName = liveAssisterId
-        ? players.find(p => String(p.id) === String(liveAssisterId))?.name
-        : null;
-      setLiveGoalEvents(prev => [
-        {
-          id: Date.now(),
-          time: formatTime(timerSeconds),
-          teamNo,
-          scorerName,
-          assisterName
-        },
-        ...prev
-      ]);
-    }
-
-    setLiveGoalModal({ open: false, slot: 1, teamNo: 1 });
-  };
-
-  const updateStat = async (pid, field, value) => {
-    if (value < 0) return;
-    const { error } = await supabase
-      .from('match_records')
-      .update({ [field]: value })
-      .eq('date', selectedDate)
-      .eq('player_id', pid);
-    if (!error) fetchData();
-  };
-
-  const updatePerformanceRating = async (pid, rating) => {
-    if (!isAdmin) return;
-
-    const normalizedRating = rating === null
-      ? null
-      : Math.max(1, Math.min(5, Number(rating)));
-
-    const { error } = await supabase
-      .from('match_records')
-      .update({ performance_rating: normalizedRating })
-      .eq('date', selectedDate)
-      .eq('player_id', pid);
-
-    if (!error) {
-      fetchData();
-    } else {
-      alert('활약도 저장 중 오류가 발생했습니다.');
-    }
-  };
-
-  const handleMoveTeam = async (pid, newTeamNo) => {
-    const { error } = await supabase
-      .from('match_records')
-      .update({ team: newTeamNo })
-      .eq('date', selectedDate)
-      .eq('player_id', pid);
-    if (!error) {
-      alert('이동되었습니다.');
-      setMovePlayerTarget(null);
-      fetchData();
-    }
-  };
-
+  const updateStat=(pid,kind,value)=>cc.run('stat',{pid,kind,date:selectedDate,previous:ccRow(pid)?.[kind],value:value===''?0:Number(value)});
+  const updatePerformanceRating=(pid,value)=>cc.run('stat',{pid,kind:'performance_rating',date:selectedDate,previous:ccRow(pid)?.performance_rating,value});
+  const handleMoveTeam=async(pid,team)=>{if(await cc.run('lineup',{date:selectedDate,body:{[pid]:team}}))setMovePlayerTarget(null)};
   const handleSwapTeamClick = async (player, teamNo) => {
-    if (!isAdmin) return;
+    if (!cc.canRecord) return;
     if (!swapSource) {
       setSwapSource({ player, teamNo });
       return;
@@ -4132,10 +3479,7 @@ export default function FutsalCloudApp() {
 
     const [p1, t1] = [swapSource.player, swapSource.teamNo];
     const [p2, t2] = [player, teamNo];
-    await Promise.all([
-      supabase.from('match_records').update({ team: t2 }).eq('date', selectedDate).eq('player_id', p1.id),
-      supabase.from('match_records').update({ team: t1 }).eq('date', selectedDate).eq('player_id', p2.id),
-    ]);
+    if(!await cc.run('lineup',{date:selectedDate,body:{[p1.id]:t2,[p2.id]:t1}}))return;
     setSwapSource(null);
     fetchData();
   };
@@ -4204,10 +3548,10 @@ export default function FutsalCloudApp() {
     const curMonth = todayStr.slice(0, 7);
 
     const filteredRecords = rankingPeriodFilter === 'year'
-      ? records.filter(r => String(r.date).startsWith(curYear))
+      ? completed.filter(r => String(r.date).startsWith(curYear))
       : rankingPeriodFilter === 'month'
-        ? records.filter(r => String(r.date).startsWith(curMonth))
-        : records;
+        ? completed.filter(r => String(r.date).startsWith(curMonth))
+        : completed;
 
     const map = {};
     players.forEach(p => {
@@ -4234,7 +3578,7 @@ export default function FutsalCloudApp() {
       maleAttendance: list.filter(p => p.gender === '남성').sort((a, b) => b.attendance - a.attendance || b.goals - a.goals),
       femaleAttendance: list.filter(p => p.gender === '여성').sort((a, b) => b.attendance - a.attendance || b.goals - a.goals),
     };
-  }, [players, records, rankingPeriodFilter]);
+  }, [players, completed, rankingPeriodFilter]);
 
   const RankingTable = ({ title, data, type }) => (
     <Card title={title} className="h-full" darkMode={darkMode}>
@@ -4296,19 +3640,23 @@ export default function FutsalCloudApp() {
 
   const navTabs = [
     { id: 'dashboard', icon: Home, label: '홈' },
+    { id: 'hub', icon: Settings, label: '운영실' },
     { id: 'live_board', icon: Clock, label: '전광판' },
     { id: 'players', icon: Users, label: '선수' },
     isAdmin && { id: 'members', icon: Download, label: '장부' },
     isAdmin && { id: 'attendance', icon: Calendar, label: '투표관리' },
     { id: 'teams', icon: UserCheck, label: '팀/기록' },
+    { id:'pitch',icon:Activity,label:'출전·친선전' },
+    { id:'awards',icon:Star,label:'시상·성장' },
+    { id:'club',icon:Users,label:'동아리' },
     { id: 'scoreboard', icon: Trophy, label: '랭킹' },
     { id: 'statistics', icon: PieChartIcon, label: '통계' },
   ].filter(Boolean);
 
-  const isGlobalVoteClosed = new Date() > new Date(`${deadlineDate}T${deadlineTime}:00`);
+  const isGlobalVoteClosed = !upcomingMatch || nowTick>=Date.parse(upcomingMatch.date+'T'+String(upcomingMatch.start_time||'20:00').slice(0,5)+':00+09:00') || nowTick>=Date.parse((upcomingMatch.deadline_date||upcomingMatch.date)+'T'+String(upcomingMatch.deadline_time||'18:00').slice(0,5)+':00+09:00');
 
   const maxTeamsToday = Math.max(
-    Number(teamCount) || 2,
+    Math.min(24,Number(teamCount)) || 2,
     records.filter(r => r.date === selectedDate).reduce((max, r) => Math.max(max, r.team || 0), 0),
     2
   );
@@ -4383,7 +3731,8 @@ export default function FutsalCloudApp() {
     const guestCount = attendedPlayers.filter(p => p.group === '게스트').length;
     const lateCount = attendedPlayers.filter(p => checkStatusMap[p.id]?.late).length;
 
-    const matchFeeIncome = (regularCount + guestCount) * 10000;
+    const cost=cc.get('cost',selectedDate,{});
+    const matchFeeIncome = regularCount * Number(cost.fee??10000)+guestCount*Number(cost.guest??10000);
     const lateFeeIncome = lateCount * (Number(settleLateFee) || 0);
     const totalIncome = matchFeeIncome + lateFeeIncome;
     const totalExpense = (Number(settleFieldCost) || 0) + (Number(settleDrinkCost) || 0);
@@ -4414,7 +3763,7 @@ export default function FutsalCloudApp() {
       partyTotalNum,
       partyPerPerson
     };
-  }, [players, tempAttendance, checkStatusMap, settleFieldCost, settleDrinkCost, settleLateFee, settlePartyTotal, settleRoundUp100, schedules, selectedDate, records]);
+  }, [players, tempAttendance, checkStatusMap, shared.entries, settleFieldCost, settleDrinkCost, settleLateFee, settlePartyTotal, settleRoundUp100, schedules, selectedDate, records]);
 
   const handleCopySettlementText = async () => {
     const s = settlementSummary;
@@ -4503,7 +3852,7 @@ export default function FutsalCloudApp() {
     const dateCounts = {};
     const careerPts = {};
 
-    records.forEach(r => {
+    completed.forEach(r => {
       const p = players.find(pl => pl.id === r.player_id);
       if (r.date) dateCounts[r.date] = (dateCounts[r.date] || 0) + 1;
       if (!p || p.group === '게스트') return;
@@ -4541,15 +3890,15 @@ export default function FutsalCloudApp() {
     });
 
     // 역대 최장 연속 출석 기록
-    const allDatesSorted = Array.from(new Set(records.map(r => r.date).filter(Boolean))).sort();
+    const allDatesSorted = schedules.filter(s=>s.is_completed).sort((a,b)=>a.date.localeCompare(b.date));
     let longestStreak = null;
     players
       .filter(p => p.group !== '게스트')
       .forEach(p => {
-        const attendedSet = new Set(records.filter(r => r.player_id === p.id).map(r => r.date));
+        const attendedSet = new Set(completed.filter(r => r.player_id === p.id).map(r => r.date));
         let cur = 0;
         let best = 0;
-        allDatesSorted.forEach(d => {
+        allDatesSorted.filter(s=>ccEligible(s,p)).forEach(({date:d}) => {
           if (attendedSet.has(d)) {
             cur += 1;
             if (cur > best) best = cur;
@@ -4570,20 +3919,20 @@ export default function FutsalCloudApp() {
       biggestMatch,
       allTimeTopPoints
     };
-  }, [records, players]);
+  }, [completed, players, schedules]);
 
   // 시즌(1월~12월) 연도 목록 & 어워드 결산 집계
   const availableSeasonYears = useMemo(() => {
     const set = new Set([String(new Date().getFullYear())]);
-    records.forEach(r => { if (r.date && r.date.length >= 4) set.add(r.date.slice(0, 4)); });
+    completed.forEach(r => { if (r.date && r.date.length >= 4) set.add(r.date.slice(0, 4)); });
     schedules.forEach(s => { if (s.date && s.date.length >= 4) set.add(s.date.slice(0, 4)); });
     return Array.from(set).sort((a, b) => (a < b ? 1 : -1));
-  }, [records, schedules]);
+  }, [completed, schedules]);
 
   const seasonAwardData = useMemo(() => {
     const prefix = awardMode === 'season' ? `${awardYear}-` : `${awardYear}-${awardMonth}`;
     const periodLabel = awardMode === 'season' ? `${awardYear} 시즌` : `${awardYear}년 ${Number(awardMonth)}월`;
-    const filtered = records.filter(r => r.date && String(r.date).startsWith(prefix));
+    const filtered = completed.filter(r => r.date && String(r.date).startsWith(prefix));
     const matchDates = new Set(filtered.map(r => r.date));
 
     const stats = {};
@@ -4650,7 +3999,7 @@ export default function FutsalCloudApp() {
         bestDuo
       }
     };
-  }, [records, players, awardMode, awardYear, awardMonth]);
+  }, [completed, players, awardMode, awardYear, awardMonth]);
 
   return (
     <div
@@ -4671,15 +4020,15 @@ export default function FutsalCloudApp() {
             }
       }
     >
+      <CCStyles dark={darkMode}/>
       {/* 플로팅 Liquid Glass 투표 CTA (비운영진) */}
-      {!isAdmin && (
+      {!isAdmin && activeTab==='dashboard' && upcomingMatch && (
         <button
           onClick={() => {
             if (isGlobalVoteClosed) {
               alert('투표 시간이 마감되었습니다! 늦참 및 변동 사항은 카톡방이나 운영진에게 문의해주세요.');
             } else {
-              setVoteSearch('');
-              setShowVoteModal(true);
+              setVoteSearch(''); cc.openVote(upcomingMatch.date);
             }
           }}
           className={`fixed bottom-24 right-4 md:bottom-8 md:right-8 px-5 py-3.5 rounded-full backdrop-blur-2xl border transition-all duration-200 active:scale-95 hover:scale-[1.03] z-40 flex items-center gap-2 font-bold text-sm sm:text-base ${
@@ -4789,7 +4138,7 @@ export default function FutsalCloudApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="cc-top-controls flex items-center gap-1 sm:gap-2">
             <button
               onClick={() => setShowUpdateModal(true)}
               className={`w-9 h-9 rounded-full border flex items-center justify-center shadow-sm transition-all active:scale-95 shrink-0 ${
@@ -4814,7 +4163,10 @@ export default function FutsalCloudApp() {
               {darkMode ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
-            {isAdmin ? (
+            {!cc.user && !cc.easy && (
+              <button type="button" className="font-bold rounded-full whitespace-nowrap bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-2.5" onClick={cc.openEasy}>간편 인증</button>
+            )}
+            {cc.user ? (
               <button
                 type="button"
                 onClick={handleLogout}
@@ -4825,19 +4177,19 @@ export default function FutsalCloudApp() {
                 }`}
               >
                 <LogOut size={14} />
-                {confirmLogout ? '한 번 더 탭' : (<><span className="hidden sm:inline">운영진 </span>로그아웃</>)}
+                {confirmLogout ? '한 번 더 탭' : (<><span className="hidden sm:inline">{ccRoleText[cc.role]||"회원"} </span>로그아웃</>)}
               </button>
             ) : (
               <button
-                onClick={() => setShowLoginModal(true)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                title="운영진 로그인" aria-label="운영진 로그인" onClick={() => setShowLoginModal(true)}
+                className={`flex items-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
                   darkMode
                     ? 'bg-white/10 hover:bg-white/15 text-slate-100'
                     : 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-700'
                 }`}
               >
                 <LogIn size={14} />
-                <span className="hidden sm:inline">운영진 </span>로그인
+                <span className="hidden sm:inline">운영진 로그인</span><span className="sm:hidden">운영진</span>
               </button>
             )}
             <button
@@ -4858,7 +4210,7 @@ export default function FutsalCloudApp() {
       {/* 데스크톱 플로팅 세그먼트 네비게이션 */}
       <div className="hidden md:flex justify-center sticky top-[72px] z-30 px-4 pt-3 pb-1 pointer-events-none">
         <nav
-          className={`pointer-events-auto inline-flex items-center gap-1 backdrop-blur-2xl border rounded-full p-1.5 ${
+          className={`pointer-events-auto inline-flex max-w-full overflow-x-auto items-center gap-1 backdrop-blur-2xl border rounded-full p-1.5 ${
             darkMode
               ? 'bg-slate-900/80 border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.45)]'
               : 'bg-white/75 border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/5'
@@ -4915,9 +4267,18 @@ export default function FutsalCloudApp() {
 
       <main className="px-4 sm:px-6 pt-5 pb-6 max-w-5xl mx-auto space-y-5">
 
+        {cc.err&&<div className="cc-box" role="alert">데이터를 불러오지 못했습니다. 설치 SQL 적용 및 인터넷 연결을 확인해 주세요. <p className="cc-note">{cc.err}</p><button className="cc-btn2" onClick={fetchData}>다시 시도</button></div>}
+        <CCAlertStrip ctx={cc}/>
+        {(activeTab==='dashboard'||(activeTab!=='hub' && (cc.request?.status==='pending'||cc.easyNote))) && <CCEasyStatus ctx={cc}/>}
+        {activeTab!=='hub' && <CCApprovalsNotice ctx={cc}/>}
+        {activeTab==='hub'&&<CCHub ctx={cc}/>}
+        {activeTab==='pitch'&&<CCPitch ctx={cc}/>}
+        {activeTab==='awards'&&<CCAwards ctx={cc}/>}
+        {activeTab==='club'&&<CCClub ctx={cc}/>}
         {/* --- 0. 홈 (대시보드) --- */}
         {activeTab === 'dashboard' && (
           <div className="space-y-5">
+            {urgentNotice.text && cc.me && cc.get('seen','global:'+cc.me.id,{})?.updatedAt!==urgentNotice.updatedAt&&<button className="cc-btn2" onClick={()=>cc.put('seen','global:'+cc.me.id,{updatedAt:urgentNotice.updatedAt})}>아래 긴급 공지를 확인했어요</button>}
             {/* 홈 상단 긴급 공지 배너 */}
             {(urgentNotice.text || isAdmin) && (
               <div>
@@ -4947,7 +4308,7 @@ export default function FutsalCloudApp() {
                             {urgentNotice.type === 'urgent' ? '긴급 공지' : urgentNotice.type === 'warning' ? '안내 주의' : '클럽 공지'}
                           </span>
                           {urgentNotice.updatedAt && (
-                            <span className="text-[11px] opacity-70">{urgentNotice.updatedAt}</span>
+                            <span className="text-[11px] opacity-70">{new Date(urgentNotice.updatedAt).toLocaleDateString('ko-KR')}</span>
                           )}
                         </div>
                         <p className="text-sm font-bold mt-1 whitespace-pre-line break-words">{urgentNotice.text}</p>
@@ -5076,8 +4437,8 @@ export default function FutsalCloudApp() {
 
             {/* 내 프로필 고정 마이 위젯 */}
             {(() => {
-              const myPlayer = players.find(p => String(p.id) === String(myPlayerId));
-              if (!myPlayer || editingMyProfile) {
+              const myPlayer = cc.me || players.find(p => String(p.id) === String(myPlayerId));
+              if (!myPlayer || (!cc.me && editingMyProfile)) {
                 return (
                   <div className={`${theme.card} px-4 py-3.5 flex flex-wrap items-center justify-between gap-2.5`}>
                     <div className="flex items-center gap-2">
@@ -5086,7 +4447,7 @@ export default function FutsalCloudApp() {
                       </span>
                       <div>
                         <p className={`text-xs font-extrabold ${theme.textTitle}`}>내 프로필 고정하기</p>
-                        <p className={`text-[11px] ${theme.textSub}`}>홈에서 내 기록을 바로 보고, 투표 창 맨 위에 고정돼요</p>
+                        <p className={`text-[11px] ${theme.textSub}`}>이 기기에서만 즐겨찾기로 표시돼요. 본인 인증은 상단에서 할 수 있어요.</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -5117,12 +4478,12 @@ export default function FutsalCloudApp() {
                 );
               }
 
-              const myRecs = records.filter(r => r.player_id === myPlayer.id);
+              const myRecs = completed.filter(r => r.player_id === myPlayer.id);
               const myAtt = myRecs.length;
               const myGoals = myRecs.reduce((s, r) => s + Number(r.goals || 0), 0);
               const myAssists = myRecs.reduce((s, r) => s + Number(r.assists || 0), 0);
-              const myStreak = typeof getConsecutiveStreak === 'function' ? getConsecutiveStreak(myPlayer.id, records, schedules) : 0;
-              const myDynLv = calculateDynamicLevel(myPlayer, records, schedules, players);
+              const myStreak = typeof getConsecutiveStreak === 'function' ? getConsecutiveStreak(myPlayer.id, completed, schedules,myPlayer) : 0;
+              const myDynLv = calculateDynamicLevel(myPlayer, completed, schedules, players);
               const nextGoalMilestone = [1, 5, 10, 20, 30, 50].find(m => m > myGoals);
               const nextAttMilestone = [5, 10, 20, 30, 50].find(m => m > myAtt);
               const nextHint = nextGoalMilestone && (nextGoalMilestone - myGoals) <= 3
@@ -5174,7 +4535,7 @@ export default function FutsalCloudApp() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditingMyProfile(true)}
+                      hidden={!!cc.me} onClick={() => setEditingMyProfile(true)}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold ${darkMode ? 'bg-white/10 hover:bg-white/15 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}`}
                     >
                       변경
@@ -5209,7 +4570,7 @@ export default function FutsalCloudApp() {
                   <h2 className={`text-2xl font-extrabold tracking-tight ${theme.textTitle}`}>다가오는 경기</h2>
                 </div>
                 {upcomingMatch && (() => {
-                  const isVoteClosed = new Date() > new Date(`${upcomingMatch.deadline_date}T${upcomingMatch.deadline_time}:00`);
+                  const isVoteClosed = isGlobalVoteClosed;
                   return (
                     <span
                       className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold ${
@@ -5310,6 +4671,8 @@ export default function FutsalCloudApp() {
                     </div>
                   </div>
 
+                  <CCSeats ctx={cc} date={upcomingMatch.date} home/>
+                  {cc.get('friendly',upcomingMatch.date,null)?.name&&<button className="cc-btn2" onClick={()=>{setSelectedDate(upcomingMatch.date);setActiveTab('pitch')}}>친선전 · vs {cc.get('friendly',upcomingMatch.date,{}).name}</button>}
                   {/* 현재 투표 현황 박스 */}
                   <div className={`rounded-2xl p-5 text-center border ${
                     darkMode
@@ -5449,13 +4812,13 @@ export default function FutsalCloudApp() {
                       <Clock size={14} /> 마감: {formatDateUI(upcomingMatch.deadline_date, upcomingMatch.deadline_time)} 까지
                     </p>
                     {!isAdmin && (() => {
-                      const isVoteClosed = new Date() > new Date(`${upcomingMatch.deadline_date}T${upcomingMatch.deadline_time}:00`);
+                      const isVoteClosed = isGlobalVoteClosed;
                       if (isVoteClosed) return null;
                       return (
                         <button
                           onClick={() => {
                             setVoteSearch('');
-                            setShowVoteModal(true);
+                            cc.openVote(upcomingMatch.date);
                           }}
                           className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-full text-xs font-bold shadow-sm transition-all active:scale-95"
                         >
@@ -5552,439 +4915,9 @@ export default function FutsalCloudApp() {
           </div>
         )}
 
-        {/* --- 실전 전광판 탭 (모바일 최적화 + 팀별 로스터 득점/어시 + 라운드 기록기) --- */}
-        {activeTab === 'live_board' && (() => {
-          const teamARoster = records
-            .filter(r => r.date === selectedDate && Number(r.team) === Number(liveTeamA))
-            .map(r => {
-              const p = players.find(pl => pl.id === r.player_id);
-              return p ? { ...p, recGoals: Number(r.goals || 0), recAssists: Number(r.assists || 0) } : null;
-            })
-            .filter(Boolean);
-
-          const teamBRoster = records
-            .filter(r => r.date === selectedDate && Number(r.team) === Number(liveTeamB))
-            .map(r => {
-              const p = players.find(pl => pl.id === r.player_id);
-              return p ? { ...p, recGoals: Number(r.goals || 0), recAssists: Number(r.assists || 0) } : null;
-            })
-            .filter(Boolean);
-
-          return (
-            <div className="space-y-4">
-              <div
-                className="text-white p-4 sm:p-8 rounded-[28px] sm:rounded-[32px] shadow-[0_24px_60px_rgba(15,23,42,0.35)] border border-white/15 flex flex-col items-center relative overflow-hidden"
-                style={{
-                  background: 'linear-gradient(145deg, #0f172a 0%, #111827 55%, #1e1b4b 100%)'
-                }}
-              >
-                <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <span className="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-slate-300 bg-white/10 backdrop-blur-md px-3 py-1 rounded-full border border-white/15">
-                    LIVE · {selectedDate} · {liveRounds.length + 1}R
-                  </span>
-                  {isAdmin && (
-                    <button
-                      onClick={() => setLinkLiveToDB(prev => !prev)}
-                      className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold px-3 py-1.5 rounded-full border transition-all ${
-                        linkLiveToDB
-                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                          : 'bg-white/10 border-white/15 text-slate-400'
-                      }`}
-                    >
-                      <Zap size={13} /> {linkLiveToDB ? 'DB 자동 반영 ON' : 'DB 반영 OFF'}
-                    </button>
-                  )}
-                </div>
-
-                {liveToast && (
-                  <div className="mb-3 px-4 py-1.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
-                    {liveToast}
-                  </div>
-                )}
-
-                <div className="text-5xl sm:text-[6.5rem] font-black leading-none tracking-tight tabular-nums text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.35)] mb-5">
-                  {formatTime(timerSeconds)}
-                </div>
-
-                <div className="flex flex-wrap justify-center items-center gap-1.5 sm:gap-2 mb-6">
-                  <button
-                    onClick={() => setTimerSeconds(prev => Math.max(0, prev - 60))}
-                    className="px-3.5 py-2 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
-                  >
-                    -1분
-                  </button>
-                  <button
-                    onClick={() => setTimerSeconds(prev => prev + 60)}
-                    className="px-3.5 py-2 bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/10 rounded-full text-xs font-bold transition-colors"
-                  >
-                    +1분
-                  </button>
-                  <button
-                    onClick={() => setTimerSeconds(900)}
-                    className="px-3.5 py-2 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full text-xs font-bold text-slate-300 transition-colors"
-                  >
-                    15분 리셋
-                  </button>
-                  <button
-                    onClick={() => setIsTimerRunning(!isTimerRunning)}
-                    className={`px-6 py-2 rounded-full font-extrabold text-xs sm:text-sm transition-all active:scale-95 ${
-                      isTimerRunning
-                        ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_8px_24px_rgba(244,63,94,0.4)]'
-                        : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-[0_8px_24px_rgba(52,211,153,0.35)]'
-                    }`}
-                  >
-                    {isTimerRunning ? '일시정지' : '타이머 시작'}
-                  </button>
-                </div>
-
-                {/* 반응형 스코어보드 (모바일 2열 균등 배치로 TEAM 2 잘림 완전 방지) */}
-                <div className="w-full grid grid-cols-2 sm:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-6 max-w-3xl">
-                  {/* TEAM A */}
-                  <div className="min-w-0 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[22px] sm:rounded-[28px] p-3 sm:p-6 flex flex-col items-center">
-                    <div className="flex flex-wrap justify-center gap-1 mb-2.5">
-                      {availableTeamsToday.map(tNo => (
-                        <button
-                          key={`a-${tNo}`}
-                          type="button"
-                          onClick={() => setLiveTeamA(tNo)}
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-all ${
-                            liveTeamA === tNo
-                              ? 'bg-sky-500 text-white shadow-sm'
-                              : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                          }`}
-                        >
-                          팀{tNo}
-                        </button>
-                      ))}
-                    </div>
-                    {(() => {
-                      const bibA = getBibObj(teamBibColors[liveTeamA], liveTeamA);
-                      return (
-                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-sky-300 mb-1">
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bibA.dot }} />
-                          <span>TEAM {liveTeamA}</span>
-                          <span className="text-[10px] font-bold opacity-80">({bibA.label})</span>
-                        </div>
-                      );
-                    })()}
-                    <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam1}</div>
-                    <div className="flex items-center justify-center gap-2 w-full">
-                      <button
-                        onClick={() => setScoreTeam1(Math.max(0, scoreTeam1 - 1))}
-                        className="w-9 h-9 sm:w-11 sm:h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-lg sm:text-xl transition-colors shrink-0"
-                      >
-                        -
-                      </button>
-                      <button
-                        onClick={() => handleLiveScorePlus(1)}
-                        className="w-14 h-9 sm:w-16 sm:h-11 bg-blue-500 hover:bg-blue-400 rounded-full font-black text-xl sm:text-2xl shadow-[0_6px_20px_rgba(59,130,246,0.45)] transition-all active:scale-95 shrink-0"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="hidden sm:flex items-center justify-center text-2xl sm:text-3xl font-black text-slate-500">
-                    VS
-                  </div>
-
-                  {/* TEAM B */}
-                  <div className="min-w-0 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[22px] sm:rounded-[28px] p-3 sm:p-6 flex flex-col items-center">
-                    <div className="flex flex-wrap justify-center gap-1 mb-2.5">
-                      {availableTeamsToday.map(tNo => (
-                        <button
-                          key={`b-${tNo}`}
-                          type="button"
-                          onClick={() => setLiveTeamB(tNo)}
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-all ${
-                            liveTeamB === tNo
-                              ? 'bg-rose-500 text-white shadow-sm'
-                              : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                          }`}
-                        >
-                          팀{tNo}
-                        </button>
-                      ))}
-                    </div>
-                    {(() => {
-                      const bibB = getBibObj(teamBibColors[liveTeamB], liveTeamB);
-                      return (
-                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-rose-300 mb-1">
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bibB.dot }} />
-                          <span>TEAM {liveTeamB}</span>
-                          <span className="text-[10px] font-bold opacity-80">({bibB.label})</span>
-                        </div>
-                      );
-                    })()}
-                    <div className="text-5xl sm:text-[6.5rem] font-black leading-none tabular-nums mb-4">{scoreTeam2}</div>
-                    <div className="flex items-center justify-center gap-2 w-full">
-                      <button
-                        onClick={() => setScoreTeam2(Math.max(0, scoreTeam2 - 1))}
-                        className="w-9 h-9 sm:w-11 sm:h-11 bg-white/10 hover:bg-white/20 rounded-full font-bold text-lg sm:text-xl transition-colors shrink-0"
-                      >
-                        -
-                      </button>
-                      <button
-                        onClick={() => handleLiveScorePlus(2)}
-                        className="w-14 h-9 sm:w-16 sm:h-11 bg-rose-500 hover:bg-rose-400 rounded-full font-black text-xl sm:text-2xl shadow-[0_6px_20px_rgba(244,63,94,0.45)] transition-all active:scale-95 shrink-0"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 풀리그 대진표 스트립 */}
-                {liveSchedule.length > 0 && (
-                  <div className="w-full max-w-3xl mt-5 pt-4 border-t border-white/10 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-slate-300">📋 풀리그 대진표 ({liveSchedule.length}경기)</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLiveSchedule([]);
-                          try { localStorage.removeItem(`chong2_schedule_${selectedDate}`); } catch (e) {}
-                          setLiveToast('대진표가 삭제되었습니다.');
-                          setTimeout(() => setLiveToast(''), 2000);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 text-[11px] font-bold transition-colors"
-                      >
-                        <X size={11} /> 대진표 삭제
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                      {liveSchedule.map((pair, idx) => {
-                        const isDone = idx < liveRounds.length;
-                        const isCurrent = idx === liveRounds.length;
-                        return (
-                          <button
-                            key={`sched-${idx}`}
-                            type="button"
-                            onClick={() => {
-                              setLiveTeamA(pair[0]);
-                              setLiveTeamB(pair[1]);
-                            }}
-                            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all ${
-                              isCurrent
-                                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
-                                : isDone
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
-                                  : 'bg-white/10 text-slate-300 border-white/15 hover:bg-white/20'
-                            }`}
-                          >
-                            {idx + 1}R · 팀{pair[0]} vs 팀{pair[1]} {isDone ? '✓' : ''}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* 라운드 저장 & 풀리그 대진표 & 초기화 컨트롤 */}
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleGenerateRoundRobin}
-                    className="px-3.5 py-2 rounded-full bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/35 text-sky-100 text-xs font-bold transition-all active:scale-95"
-                  >
-                    📋 풀리그 대진표 생성
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveLiveRound}
-                    className="px-4 py-2 rounded-full bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition-all active:scale-95"
-                  >
-                    🏁 {liveRounds.length + 1}R 결과 저장 & 다음 라운드
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm('현재 라운드 점수와 라이브 득점 로그를 초기화할까요?')) {
-                        setScoreTeam1(0);
-                        setScoreTeam2(0);
-                        setLiveGoalEvents([]);
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-full bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 transition-colors"
-                  >
-                    스코어 초기화
-                  </button>
-                </div>
-              </div>
-
-              {/* 팀별 출전 선수 명단 (선수 옆 +골 / +어시 버튼으로 즉시 기록) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  { slot: 1, teamNo: liveTeamA, roster: teamARoster, accent: 'sky' },
-                  { slot: 2, teamNo: liveTeamB, roster: teamBRoster, accent: 'rose' }
-                ].map(({ slot, teamNo, roster, accent }) => (
-                  <Card
-                    key={`roster-${slot}`}
-                    title={`TEAM ${teamNo} 선수 명단 (${roster.length}명)`}
-                    subtitle={isAdmin && linkLiveToDB ? '+골 / +어시 클릭 시 스코어와 DB에 즉시 반영' : '선수별 +골 / +어시 간편 기록'}
-                    darkMode={darkMode}
-                  >
-                    {roster.length === 0 ? (
-                      <p className={`text-xs ${theme.textSub} text-center py-5`}>
-                        팀/기록 탭에서 {selectedDate} 팀 배정을 완료하면 선수 명단이 자동으로 표시됩니다.
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {roster.map(p => {
-                          const localDelta = localRosterStats[p.id] || { goals: 0, assists: 0 };
-                          const totalG = p.recGoals + localDelta.goals;
-                          const totalA = p.recAssists + localDelta.assists;
-                          return (
-                            <div
-                              key={p.id}
-                              className={`${theme.subcard} px-3.5 py-2.5 flex items-center justify-between gap-2`}
-                            >
-                              <div className="min-w-0 flex items-center gap-2">
-                                <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    accent === 'sky' ? 'bg-sky-500' : 'bg-rose-500'
-                                  }`}
-                                />
-                                <span className={`font-bold text-sm truncate ${theme.textTitle}`}>{p.name}</span>
-                                {(totalG > 0 || totalA > 0) && (
-                                  <span className="text-[11px] font-bold text-blue-500 tabular-nums shrink-0">
-                                    {totalG > 0 ? `⚽${totalG}` : ''} {totalA > 0 ? `👟${totalA}` : ''}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickRosterRecord(slot, teamNo, p, 'goal')}
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold text-white transition-all active:scale-95 ${
-                                    accent === 'sky'
-                                      ? 'bg-blue-600 hover:bg-blue-700'
-                                      : 'bg-rose-500 hover:bg-rose-600'
-                                  }`}
-                                >
-                                  +골
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickRosterRecord(slot, teamNo, p, 'assist')}
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 transition-all active:scale-95 ${darkMode ? 'text-emerald-400' : 'text-emerald-600'}`}
-                                >
-                                  +어시
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </Card>
-                ))}
-              </div>
-
-              {/* 실시간 팀 승점표 */}
-              {liveStandings.length > 0 && (
-                <Card title="📊 실시간 팀 승점표" subtitle="저장된 라운드 기준 자동 집계 (승3 · 무1 · 패0)" darkMode={darkMode}>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs sm:text-sm text-center">
-                      <thead>
-                        <tr className={`border-b ${theme.divider} ${theme.textSub} text-[11px]`}>
-                          <th className="py-2 text-left pl-2">순위 / 팀</th>
-                          <th className="py-2">경기</th>
-                          <th className="py-2">승</th>
-                          <th className="py-2">무</th>
-                          <th className="py-2">패</th>
-                          <th className="py-2">득실</th>
-                          <th className="py-2 font-black text-blue-500">승점</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {liveStandings.map((row, idx) => {
-                          const bib = getBibObj(teamBibColors[row.teamNo], row.teamNo);
-                          return (
-                            <tr key={row.teamNo} className={`border-b last:border-b-0 ${theme.divider}`}>
-                              <td className="py-2.5 text-left pl-2">
-                                <div className="flex items-center gap-2 font-bold">
-                                  <span className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center ${idx === 0 ? 'bg-amber-400 text-amber-950' : darkMode ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
-                                    {idx + 1}
-                                  </span>
-                                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: bib.dot }} />
-                                  <span className={theme.textTitle}>TEAM {row.teamNo}</span>
-                                  <span className={`text-[10px] ${theme.textSub}`}>({bib.label})</span>
-                                </div>
-                              </td>
-                              <td className={`py-2.5 tabular-nums ${theme.textSub}`}>{row.played}</td>
-                              <td className="py-2.5 tabular-nums font-bold text-blue-500">{row.wins}</td>
-                              <td className={`py-2.5 tabular-nums ${theme.textSub}`}>{row.draws}</td>
-                              <td className="py-2.5 tabular-nums text-rose-500">{row.losses}</td>
-                              <td className={`py-2.5 tabular-nums font-semibold ${row.gd > 0 ? 'text-emerald-500' : row.gd < 0 ? 'text-rose-500' : theme.textSub}`}>
-                                {row.gd > 0 ? `+${row.gd}` : row.gd}
-                              </td>
-                              <td className="py-2.5 tabular-nums font-black text-blue-500">{row.points}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
-              )}
-
-              {/* 라운드별 스코어 히스토리 */}
-              {liveRounds.length > 0 && (
-                <Card title={`🏁 ${selectedDate} 라운드 기록 (${liveRounds.length}R)`} subtitle="저장된 쿼터/라운드별 스코어" darkMode={darkMode}>
-                  <div className="space-y-2">
-                    {liveRounds.map(r => (
-                      <div key={r.id} className={`${theme.subcard} px-4 py-3 flex items-center justify-between gap-2`}>
-                        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
-                          <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
-                            {r.round}R
-                          </span>
-                          <span className={`text-sm font-extrabold ${theme.textTitle} tabular-nums`}>
-                            TEAM {r.teamA} <span className="text-blue-500 mx-1">{r.scoreA}</span> : <span className="text-rose-500 mx-1">{r.scoreB}</span> TEAM {r.teamB}
-                          </span>
-                          <span className="text-[11px] text-slate-400">{r.savedAt}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLiveRound(r.id)}
-                          className="text-slate-400 hover:text-rose-500 p-1 rounded-full transition-colors shrink-0"
-                          title="라운드 삭제"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              )}
-
-              {liveGoalEvents.length > 0 && (
-                <Card title="⚡ 현재 라운드 득점·어시 타임라인" subtitle="전광판에서 바로 반영된 기록" darkMode={darkMode}>
-                  <div className="space-y-2">
-                    {liveGoalEvents.map(ev => (
-                      <div key={ev.id} className={`${theme.subcard} px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm`}>
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-xs text-slate-400">{ev.time}</span>
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
-                            TEAM {ev.teamNo}
-                          </span>
-                          {ev.scorerName ? (
-                            <span className={`font-bold ${theme.textTitle}`}>⚽ {ev.scorerName}</span>
-                          ) : (
-                            <span className={`font-bold text-emerald-500`}>👟 {ev.assisterName} (어시스트)</span>
-                          )}
-                        </div>
-                        {ev.scorerName && ev.assisterName && (
-                          <span className={`text-xs ${theme.textSub}`}>👟 도움: {ev.assisterName}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              )}
-            </div>
-          );
-        })()}
+        {activeTab === 'live_board' && (
+          <CCLiveBoard key={selectedDate} ctx={cc} pool={cc.pool || records} teams={availableTeamsToday} board={ccBoard} standings={liveStandings} />
+        )}
 
         {/* --- 1. 선수 관리 --- */}
         {activeTab === 'players' && (
@@ -6070,6 +5003,11 @@ export default function FutsalCloudApp() {
               </Card>
             )}
 
+            {cc.isAdmin && <div className="cc-box cc-row justify-between">
+              <div><h3 className="font-bold">간편 인증 관리</h3><p className="cc-note">브라우저별 승인 · 연결 관리 · 예비 코드</p></div>
+              <button type="button" className="cc-btn" onClick={()=>{setActiveTab('hub');ccScrollAdmin();}}>인증 요청 관리</button>
+              <button type="button" className="cc-btn2" onClick={()=>{setActiveTab('hub');ccScrollAdmin('cc-easy-admin');}}>예비 코드 · 엑셀</button>
+            </div>}
             <Card
               title="선수 목록"
               subtitle="선수 이름을 누르면 FC 홀로그램 카드·콤비·레벨 추이를 볼 수 있어요"
@@ -6265,7 +5203,7 @@ export default function FutsalCloudApp() {
                             <>
                               <td className="py-3.5 px-2" onClick={() => setDetailPlayer(p)}>
                                 <div className="inline-flex items-center gap-1 hover:underline decoration-blue-400 underline-offset-4">
-                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                                  <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
                                 </div>
                               </td>
                               <td className="py-3.5 px-2">
@@ -6457,7 +5395,7 @@ export default function FutsalCloudApp() {
                     return (
                       <tr key={p.id} className={`${theme.rowHover} transition-colors`}>
                         <td className="py-3 px-2">
-                          <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                          <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
                         </td>
                         <td className="py-3 px-2">
                           <span
@@ -6667,6 +5605,7 @@ export default function FutsalCloudApp() {
                   </div>
                 </div>
 
+                <CCPolicy rules={ccRules} setRules={setCCRules} ctx={cc} date={selectedDate}/>
                 <button
                   onClick={handleSaveSchedule}
                   className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-2xl font-bold text-sm shadow-sm flex justify-center items-center gap-2 transition-all active:scale-[0.99]"
@@ -6739,6 +5678,10 @@ export default function FutsalCloudApp() {
                 }
               >
                 <div className="space-y-4">
+                  <div className="cc-row"><button className="cc-btn2" onClick={async()=>{
+                    if(!confirm('이 날짜의 장부에 구장비·음료비·지각비 기준을 반영할까요?'))return;
+                    if(await cc.put('cost',selectedDate,{...cc.get('cost',selectedDate,{}),field:+settleFieldCost,drink:+settleDrinkCost,late:+settleLateFee}))alert('동아리 → 회계 장부에 반영했습니다.');
+                  }}>장부에 비용 반영</button><span className="cc-note">아래 계산은 예정액입니다. 실제 수납은 동아리 → 회계 장부에서 확인하세요.</span></div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
                       <label className={`block text-[11px] font-bold ${theme.textSub} mb-1`}>구장 대관료 (원)</label>
@@ -6857,7 +5800,7 @@ export default function FutsalCloudApp() {
                               onClick={() => canClick && handleToggleAttendance(p.id)}
                               className={`flex justify-between items-center ${canClick ? 'cursor-pointer' : 'cursor-not-allowed'}`}
                             >
-                              <PlayerName player={p} records={records} darkMode={darkMode} />
+                              <PlayerName player={p} records={completed} darkMode={darkMode} />
                               {genderBlocked && !isChecked ? (
                                 <Lock size={15} className="text-slate-400" />
                               ) : (
@@ -6945,13 +5888,13 @@ export default function FutsalCloudApp() {
                   <Sparkles size={14} /> 경기 리캡·인스타 카드
                 </button>
 
-                {isAdmin && (
+                {cc.canRecord && (
                   <>
                     <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${darkMode ? 'bg-white/10' : 'bg-slate-100/90'}`}>
                       <span className={`text-xs font-bold ${theme.textSub}`}>팀 수</span>
                       <input
                         type="number"
-                        min="2"
+                        min="2" max="24"
                         value={teamCount}
                         onChange={e => setTeamCount(e.target.value)}
                         className={`w-11 text-center rounded-full border py-0.5 text-xs font-bold ${
@@ -6982,6 +5925,7 @@ export default function FutsalCloudApp() {
               </div>
             </div>
 
+            {cc.canRecord&&<CCLineup ctx={cc} count={teamCount} mode={ccMode} setMode={setCCMode} pins={ccPins} setPins={setCCPins}/>}
             {/* 지난 경기 아카이브 빠른 조회 칩 */}
             {pastMatchDates.length > 0 && (
               <div className={`${theme.card} px-4 py-3 flex items-center gap-2 overflow-x-auto`}>
@@ -7052,7 +5996,7 @@ export default function FutsalCloudApp() {
                       {showTradeSim ? '시뮬레이터 닫기 ▲' : '🔄 가상 트레이드'}
                     </button>
                   </div>
-                  {isAdmin && (
+                  {cc.canRecord && (
                     <div className="flex items-center gap-2 text-xs">
                       {swapSource ? (
                         <>
@@ -7127,11 +6071,8 @@ export default function FutsalCloudApp() {
               };
 
               const handleApplyTrade = async () => {
-                if (!isAdmin || !canCompare) return;
-                await Promise.all([
-                  supabase.from('match_records').update({ team: pB.team }).eq('date', selectedDate).eq('player_id', pA.player.id),
-                  supabase.from('match_records').update({ team: pA.team }).eq('date', selectedDate).eq('player_id', pB.player.id),
-                ]);
+                if (!cc.canRecord || !canCompare) return;
+                if(!await cc.run('lineup',{date:selectedDate,body:{[pA.player.id]:pB.team,[pB.player.id]:pA.team}}))return;
                 setTradePlayerA('');
                 setTradePlayerB('');
                 fetchData();
@@ -7214,7 +6155,7 @@ export default function FutsalCloudApp() {
                               ? `⚠️ 격차가 ${(after.gap - before.gap).toFixed(2)} 벌어집니다.`
                               : '➖ 전체 팀 격차 변화가 없습니다.'}
                         </p>
-                        {isAdmin && (
+                        {cc.canRecord && (
                           <button
                             type="button"
                             onClick={handleApplyTrade}
@@ -7230,8 +6171,8 @@ export default function FutsalCloudApp() {
               );
             })()}
 
-            {isAdmin && (
-              <Card title="대기 명단" subtitle="선택된 날짜에 투표 완료된 인원" darkMode={darkMode}>
+            {cc.canRecord && (
+              <Card title="참가 명단" subtitle="경기에 참가하는 선수와 게스트" darkMode={darkMode}>
                 {(() => {
                   const currentDayRecords = records.filter(r => r.date === selectedDate);
                   const attendedPlayers = currentDayRecords
@@ -7259,7 +6200,7 @@ export default function FutsalCloudApp() {
                             : 'bg-blue-500/10 text-blue-500 border-blue-500/25'
                         }`}
                       >
-                        <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                        <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
                         <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${darkMode ? 'bg-slate-900 text-slate-300' : 'bg-white/90 text-slate-600'}`}>
                           Lv.{calculateDynamicLevel(p, records, schedules, players)}
                         </span>
@@ -7341,9 +6282,9 @@ export default function FutsalCloudApp() {
                           return (
                             <button
                               type="button"
-                              onClick={() => handleCycleTeamBib(teamNo)}
+                              disabled={!cc.canRecord || ccBoard.busy} onClick={() => handleCycleTeamBib(teamNo)}
                               className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all active:scale-95 ${bib.chip}`}
-                              title="클릭하여 조끼 색상 변경"
+                              title={cc.canRecord ? "클릭하여 조끼 색상 변경" : "팀 조끼 색상"}
                             >
                               <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15" style={{ backgroundColor: bib.dot }} />
                               {bib.label} 조끼
@@ -7368,13 +6309,13 @@ export default function FutsalCloudApp() {
                               <div className="flex justify-between items-center gap-2">
                                 <span className="font-bold flex items-center gap-2 text-sm">
                                   <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${p.gender === '남성' ? 'bg-blue-500' : 'bg-pink-500'}`} />
-                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                                  <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
                                   <span className="text-xs text-slate-400 font-medium tabular-nums">
                                     ({calculateDynamicLevel(p, records, schedules, players)})
                                   </span>
                                 </span>
 
-                                {isAdmin && (
+                                {cc.canRecord && (
                                   <div className="flex items-center gap-1 shrink-0">
                                     <button
                                       onClick={() => handleSwapTeamClick(p, record.team)}
@@ -7414,7 +6355,7 @@ export default function FutsalCloudApp() {
                                   darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white border-slate-200/80'
                                 }`}>
                                   <span className={`text-xs font-semibold ${theme.textSub} mr-2 shrink-0`}>골</span>
-                                  {isAdmin ? (
+                                  {cc.canRecord ? (
                                     <input
                                       type="number"
                                       min="0"
@@ -7430,7 +6371,7 @@ export default function FutsalCloudApp() {
                                   darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white border-slate-200/80'
                                 }`}>
                                   <span className={`text-xs font-semibold ${theme.textSub} mr-2 shrink-0`}>어시</span>
-                                  {isAdmin ? (
+                                  {cc.canRecord ? (
                                     <input
                                       type="number"
                                       min="0"
@@ -7444,7 +6385,7 @@ export default function FutsalCloudApp() {
                                 </div>
                               </div>
 
-                              {isAdmin && (
+                              {cc.canRecord && (
                                 <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5">
                                   <div className="flex items-center justify-between mb-1.5">
                                     <span className="text-[11px] font-bold text-amber-500">⭐ 오늘 활약도</span>
@@ -7862,7 +6803,7 @@ export default function FutsalCloudApp() {
               <div className={`${theme.card} p-5 flex items-center justify-between`}>
                 <div>
                   <p className={`${theme.textSub} text-xs font-semibold`}>누적 총 득점</p>
-                  <p className={`text-3xl font-black ${theme.textTitle} mt-1 tabular-nums`}>{records.reduce((acc, cur) => acc + cur.goals, 0)}<span className="text-base font-bold text-slate-400 ml-0.5">골</span></p>
+                  <p className={`text-3xl font-black ${theme.textTitle} mt-1 tabular-nums`}>{completed.reduce((acc, cur) => acc + cur.goals, 0)}<span className="text-base font-bold text-slate-400 ml-0.5">골</span></p>
                 </div>
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
                   <Activity size={22} />
@@ -8046,116 +6987,6 @@ export default function FutsalCloudApp() {
           </div>
         )}
       </main>
-
-      {/* --- 전광판 실시간 득점자 선택 바텀시트 --- */}
-      {liveGoalModal.open && (() => {
-        const teamMembers = records
-          .filter(r => r.date === selectedDate && Number(r.team) === Number(liveGoalModal.teamNo))
-          .map(r => players.find(p => p.id === r.player_id))
-          .filter(Boolean);
-
-        return (
-          <div className={`${theme.modalBackdrop} z-[95]`}>
-            <div className={`${theme.modalSheet} w-full max-w-md max-h-[85vh]`}>
-              <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto mt-3 sm:hidden" />
-              <div className={`px-6 py-4 border-b ${theme.divider} flex justify-between items-center`}>
-                <div>
-                  <h2 className={`text-base font-extrabold ${theme.textTitle}`}>
-                    ⚽ TEAM {liveGoalModal.teamNo} 득점 기록
-                  </h2>
-                  <p className={`text-xs ${theme.textSub}`}>득점자와 도움자를 선택하면 DB에 즉시 반영됩니다</p>
-                </div>
-                <button
-                  onClick={() => setLiveGoalModal({ open: false, slot: 1, teamNo: 1 })}
-                  className={theme.closeBtn}
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="p-5 overflow-y-auto space-y-5">
-                <div>
-                  <p className="text-xs font-bold text-blue-500 mb-2">1. 득점자 선택 (필수)</p>
-                  <div className="flex flex-wrap gap-2">
-                    {teamMembers.map(p => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setLiveScorerId(p.id);
-                          if (liveAssisterId === p.id) setLiveAssisterId('');
-                        }}
-                        className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
-                          liveScorerId === p.id
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                            : darkMode ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <p className="text-xs font-bold text-emerald-500 mb-2">2. 어시스트 선택 (선택사항)</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setLiveAssisterId('')}
-                      className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
-                        liveAssisterId === ''
-                          ? 'bg-slate-600 text-white border-slate-600'
-                          : darkMode ? 'bg-white/5 border-white/15 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      어시 없음
-                    </button>
-                    {teamMembers
-                      .filter(p => p.id !== liveScorerId)
-                      .map(p => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setLiveAssisterId(p.id)}
-                          className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
-                            liveAssisterId === p.id
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                              : darkMode ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {p.name}
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className={`p-4 border-t ${theme.divider} flex gap-2`}>
-                <button
-                  type="button"
-                  onClick={() => handleConfirmLiveGoal(true)}
-                  className={`flex-1 py-3 rounded-2xl text-xs font-bold ${
-                    darkMode ? 'bg-white/10 text-slate-200 hover:bg-white/15' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  점수만 +1
-                </button>
-                <button
-                  type="button"
-                  disabled={!liveScorerId}
-                  onClick={() => handleConfirmLiveGoal(false)}
-                  className={`flex-[2] py-3 rounded-2xl text-xs font-bold text-white shadow-sm transition-all ${
-                    liveScorerId ? 'bg-blue-600 hover:bg-blue-700' : 'bg-blue-400/50 cursor-not-allowed'
-                  }`}
-                >
-                  득점 기록 반영 (+1)
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* --- 각종 모달 (One UI 바텀시트 × Liquid Glass) --- */}
       {starsModalConfig.isOpen && (
@@ -8371,7 +7202,7 @@ export default function FutsalCloudApp() {
                 <h2 className={`text-lg font-extrabold ${theme.textTitle} flex items-center gap-2`}>
                   <Calendar size={18} className="text-blue-500" /> {selectedDate} 투표
                 </h2>
-                <p className={`text-[11px] ${theme.textSub} mt-0.5`}>본인 이름을 누르면 즉시 저장됩니다</p>
+                <p className={`text-[11px] ${theme.textSub} mt-0.5`}>{ccRules.verified?'이 경기는 본인 인증이 필요해요.':'로그인 없이 이름을 눌러 신청하거나 취소하세요.'}</p>
               </div>
               <button onClick={() => setShowVoteModal(false)} className={theme.closeBtn}>
                 <X size={18} />
@@ -8384,6 +7215,9 @@ export default function FutsalCloudApp() {
                 <p className="text-indigo-500 font-bold">👥 투표 대상: {getVoteTargetLabel()}</p>
               </div>
 
+              <CCSeats ctx={cc} date={selectedDate}/>
+              {cc.request?.status==='pending'&&<CCPendingStatus ctx={cc}/>}
+              {!cc.user&&!cc.easy&&<button type="button" className={ccRules.verified?'cc-btn w-full':'cc-btn2 w-full'} onClick={cc.openEasy}>{ccRules.verified?'간편 인증':'간편 인증 · 선택 사항'}</button>}
               {hasParty && (
                 <div className="bg-purple-500/10 border border-purple-500/20 px-4 py-2.5 rounded-2xl text-center">
                   <p className="text-xs text-purple-500 font-bold">🍻 오늘 뒷풀이가 있어요! 참석 시 🍺 버튼을 눌러주세요.</p>
@@ -8403,7 +7237,7 @@ export default function FutsalCloudApp() {
 
               {/* 고정된 내 프로필 최상단 1초 투표 카드 */}
               {(() => {
-                const pinnedMe = players.find(p => String(p.id) === String(myPlayerId));
+                const pinnedMe = cc.me || players.find(p => String(p.id) === String(myPlayerId));
                 if (!pinnedMe) return null;
                 if (voteSearch.trim() && !pinnedMe.name.toLowerCase().includes(voteSearch.trim().toLowerCase())) return null;
                 const isChecked = tempAttendance.includes(pinnedMe.id);
@@ -8413,7 +7247,7 @@ export default function FutsalCloudApp() {
                 return (
                   <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-2xl p-3 space-y-2">
                     <span className="text-[11px] font-extrabold text-indigo-500 flex items-center gap-1">
-                      ⭐ 고정된 내 프로필 (원터치 투표)
+                      {cc.me?'✓ 인증한 내 프로필':'⭐ 고정된 내 프로필'} · 원터치 투표
                     </span>
                     <div className="flex items-stretch h-[46px]">
                       <div
@@ -8428,7 +7262,7 @@ export default function FutsalCloudApp() {
                       >
                         <span className="font-extrabold text-sm truncate">{pinnedMe.name}</span>
                         <span className="text-xs font-bold shrink-0">
-                          {isChecked ? '✓ 참석 완료' : blocked ? '🔒 제한' : '눌러서 참석'}
+                          {isChecked ? '✓ 참가 신청' : blocked ? '🔒 제한' : '눌러서 참석'}
                         </span>
                       </div>
                       {hasParty && isChecked && (
@@ -8485,7 +7319,7 @@ export default function FutsalCloudApp() {
                                 }`}
                               >
                                 <div className="truncate pr-1 text-sm">
-                                  <PlayerName player={p} records={records} hideBadge={true} darkMode={darkMode} />
+                                  <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
                                 </div>
                                 {genderBlocked && !isChecked ? (
                                   <Lock size={13} className="text-slate-400 shrink-0" />
@@ -8592,13 +7426,14 @@ export default function FutsalCloudApp() {
         </div>
       )}
 
+      {showEasy&&!cc.user&&!cc.easy&&<CCEasyModal ctx={cc} initial={myPlayerId} onClose={()=>setShowEasy(false)}/>}
       {showLoginModal && (
         <div className={`${theme.modalBackdrop} z-[90]`}>
           <form onSubmit={handleLogin} className={`${theme.modalSheet} w-full max-w-sm p-6 gap-4`}>
             <div className="w-10 h-1 bg-slate-400/50 rounded-full mx-auto sm:hidden" />
             <div className="text-center">
               <h2 className={`text-lg font-extrabold ${theme.textTitle}`}>운영진 로그인</h2>
-              <p className={`text-xs ${theme.textSub} mt-1`}>운영진 계정으로 로그인하세요</p>
+              <p className={`text-xs ${theme.textSub} mt-1`}>운영진과 기존 이메일 계정용입니다. 일반 경기에는 로그인 없이 투표하세요.</p>
             </div>
             <div>
               <label className={`block text-xs font-bold ${theme.textSub} mb-1.5`}>이메일</label>
@@ -8643,7 +7478,7 @@ export default function FutsalCloudApp() {
       {showCompareModal && (
         <PlayerCompareModal
           players={players}
-          records={records}
+          records={completed}
           schedules={schedules}
           onClose={() => setShowCompareModal(false)}
           darkMode={darkMode}
@@ -8651,12 +7486,12 @@ export default function FutsalCloudApp() {
       )}
 
       {detailPlayer && (
-        <PlayerDetailModal
-          player={detailPlayer}
+        <PlayerDetailModal ctx={cc}
+          player={players.find(p=>p.id===detailPlayer.id)||detailPlayer}
           players={players}
-          records={records}
+          records={completed}
           schedules={schedules}
-          totalMatches={totalMatchCount}
+          totalMatches={ccDenom(schedules,players.find(p=>p.id===detailPlayer.id)||detailPlayer)}
           onClose={() => setDetailPlayer(null)}
           darkMode={darkMode}
         />
@@ -9048,4 +7883,2930 @@ export default function FutsalCloudApp() {
       )}
     </div>
   );
+}
+
+
+// 총총 FC • 공통 데이터 / 역할 / 출전 자격
+const ccEmpty = {players:[], records:[], schedules:[], entries:[], accounts:[], passes:[], links:[], history:[],request:null, mine:[], results:[], role:'',me:null,easy:false};
+const ccDeviceKey='chong2_member_device_v1';
+function ccReadDevice(){
+ try{
+   const saved=window.localStorage.getItem(ccDeviceKey);
+   return saved && /^[a-f0-9]{64}$/.test(saved)?saved:null;
+ }catch{return null;}
+}
+function ccForgetDevice(value){
+ try{if(ccReadDevice()===value)window.localStorage.removeItem(ccDeviceKey);}catch{}
+}
+const ccSame = (a,b) => String(a)===String(b);
+const ccActive = r => ['booked','offered','present','late'].includes(r.cc_status);
+const ccPresent = r => ['present','late'].includes(r.cc_status);
+function ccEligible(s,p){
+ if(!s.is_completed || !p) return false;
+ if(p.ccPlayed?.includes(s.date)) return true;
+ const g=parseVoteSetting(s.vote_gender).gender, f=p.ccProfile || {};
+ if(g!=='all' && g!==p.gender) return false;
+ if(f.join && s.date<f.join) return false;
+ if(f.restFrom && s.date>=f.restFrom && (!f.restTo || s.date<=f.restTo)) return false;
+ if(f.breaks?.some(x=>s.date>=x.from && s.date<=x.to)) return false;
+ return !p.ccSkipped?.includes(s.date);
+}
+const ccDenom=(schedules,p)=>schedules.filter(s=>ccEligible(s,p)).length;
+const ccStatusName={present:'출석',late:'지각',absent:'노쇼',offered:'입금 대기',booked:'참가',wait:'이전 미참가 기록',expired:'기한 만료'};
+const ccRoleText={admin:'관리자',recorder:'기록 담당',finance:'회계 담당',member:'회원'};
+function useCCStore(activeTab) {
+ const [pack,setPack]=useState(ccEmpty);
+ const [err,setErr]=useState('');
+ const [user,setUser]=useState(null);
+ const [easyNote,setEasyNote]=useState('');
+ const authRef=React.useRef(null),changing=React.useRef(false);
+ const device=()=>authRef.current?null:ccReadDevice();
+ const seq=React.useRef(-1), req=React.useRef(0), locks=React.useRef(new Set());
+ const load=React.useCallback(async(force=true)=>{
+   const id=++req.current;
+   try{
+    const secret=device();
+    const {data,error}=await supabase.rpc('cc_snapshot',{since_seq:force?-1:seq.current,secret});
+    if(id!==req.current) return false;
+    if(error||!data) throw error||new Error('동기화 실패');
+    if(secret && data.invalid_device){
+      ccForgetDevice(secret);
+      setEasyNote(({rejected:'운영진이 요청을 거절했어요. 본인 이름을 확인한 뒤 다시 요청하세요.',
+        expired:'인증 또는 요청 기한이 지났어요. 다시 요청할 수 있어요.',
+        replaced:'다른 브라우저로 교체되어 이곳의 연결이 해제됐어요.',cancelled:'요청을 취소했어요.'})[data.request?.status]||'이 브라우저의 연결이 해제됐어요. 다시 승인 요청을 보낼 수 있어요.');
+    }
+    if(data.entries){
+      seq.current=data.seq;
+      setPack(prev=>{
+       const next={...data};
+       for(const key of Object.keys(ccEmpty)) if(Array.isArray(data[key]) && JSON.stringify(data[key])===JSON.stringify(prev[key])) next[key]=prev[key];
+       return next;
+      });
+    }
+    setErr('');return true;
+   }catch(e){ if(id===req.current) setErr(e.message || '동기화 실패'); return false; }
+ },[]);
+ useEffect(()=>{
+  let disposed=false, timeout;
+  const {data:subscription}=supabase.auth.onAuthStateChange((ev,session)=>{
+    if(disposed) return;
+    const next=session?.user||null;
+    if((authRef.current?.id||authRef.current?.email)!==(next?.id||next?.email)){
+      req.current++;seq.current=-1;setPack(ccEmpty);setEasyNote('');
+    }
+    authRef.current=next;setUser(next);
+    if(ev==='SIGNED_OUT'||ev==='SIGNED_IN'||ev==='INITIAL_SESSION'){
+      if(ev==='SIGNED_OUT'){setPack(ccEmpty);seq.current=-1;req.current++;}
+      clearTimeout(timeout); timeout=setTimeout(()=>load(true),0);
+    }
+  });
+  const refresh=()=>{if(!document.hidden&&!changing.current) load(false)};
+  const onStorage=e=>{
+    if((e.key===ccDeviceKey||e.key===null)&&!authRef.current){
+      req.current++;seq.current=-1;setPack(ccEmpty);setEasyNote('');load(true);
+    }
+  };
+  window.addEventListener('storage',onStorage);
+  const ch=supabase.channel('cc-public-refresh').on('postgres_changes',{event:'UPDATE',schema:'public',table:'cc_pulse'},refresh).subscribe();
+  window.addEventListener('focus',refresh);
+  document.addEventListener('visibilitychange',refresh);
+  load(true);
+  return ()=>{disposed=true;clearTimeout(timeout);subscription.subscription.unsubscribe();supabase.removeChannel(ch);window.removeEventListener('storage',onStorage);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
+ },[load]);
+ useEffect(()=>{
+   const t=setInterval(()=>{if(!document.hidden&&!changing.current) load(false)},(activeTab==='live_board'||pack.request?.status==='pending'||(activeTab==='hub'&&pack.role==='admin'))?5000:20000);
+  return ()=>clearInterval(t);
+ },[activeTab,load,pack.request?.status,pack.role]);
+ const get=(kind,key,fallback)=>pack.entries.find(x=>x.kind===kind && x.key===String(key))?.body??fallback;
+ const list=kind=>pack.entries.filter(x=>x.kind===kind);
+ const data=useMemo(()=>{
+  const done=new Set(pack.schedules.filter(s=>s.is_completed).map(s=>s.date));
+  const completed=pack.records.filter(r=>done.has(r.date) && ccPresent(r));
+  const players=pack.players.map(p=>({...p,ccProfile:get('profile',p.id,{}),
+    ccPlayed:completed.filter(r=>r.player_id===p.id).map(r=>r.date),
+    ccSkipped:pack.records.filter(r=>r.player_id===p.id && ['wait','expired'].includes(r.cc_status)).map(r=>r.date)}));
+  return {players,completed,pool:pack.records.filter(ccActive)};
+ },[pack.schedules,pack.players,pack.records,pack.entries]);
+ const run=async(op,args={})=>{
+   const tag=[op,args.pid,args.date,args.kind,args.key].join('/');
+   if(locks.current.has(tag))return false;
+   locks.current.add(tag);
+   try{
+    const {data,error}=await supabase.rpc('cc_action',{op,args,secret:device()});
+    if(error) throw error;
+    await load(true);
+    return data;
+   }catch(e){alert(e.message||'저장 실패. 다시 확인해주세요.');await load(true);return false;}
+   finally{locks.current.delete(tag);}
+ };
+ const issue=async(action,pid=null,rev=0)=>{
+   if(pack.role!=='admin'||locks.current.has('issue'))return false;
+   locks.current.add('issue');
+   try{
+     const {data,error}=await supabase.rpc('cc_issue',{action,pid:pid==null?null:String(pid),rev});
+     if(error)throw error;
+     await load(true);
+     return data;
+   }catch(e){alert(e.message||'코드 발급 상태를 다시 확인하세요.');await load(true);return false;}
+   finally{locks.current.delete('issue');}
+ };
+ const decide=async(action,id,replaceId=null)=>{
+   if(pack.role!=='admin'||locks.current.has('decision'))return false;
+   locks.current.add('decision');
+   try{
+     const {error,data}=await supabase.rpc('cc_decide',{action,link_id:String(id),replace_id:replaceId?String(replaceId):null});
+     if(error) throw error;
+     return !!data;
+   }catch(e){alert(e.message||'처리 결과를 확인해 주세요.');return false;}
+   finally{await load(true);locks.current.delete('decision');}
+ };
+ const connect=async(pid,label,code=null)=>{
+   if(changing.current||user||pack.easy)return '현재 연결 상태를 먼저 확인해 주세요.';
+   const waiting=pack.request?.status==='pending';
+   if(waiting&&(!code||!ccSame(pid,pack.request.pid)))return '이 브라우저에 이미 승인 요청이 있어요. 먼저 기존 요청을 확인해 주세요.';
+   const previous=ccReadDevice();
+   if((previous&&!waiting)||(!previous&&waiting)){await load(true);return '기존 인증 상태를 확인했어요. 새로고침 후 다시 시도해 주세요.';}
+   changing.current=true;req.current++;
+   // 연결값을 먼저 이 브라우저에 저장해 서버 응답 직후 창이 닫혀도 같은 주소에서 복원합니다.
+   let secret=previous;
+   try{
+     if(!secret){
+       try{
+         secret=Array.from(window.crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+         localStorage.setItem(ccDeviceKey,secret);
+         if(ccReadDevice()!==secret)throw Error();
+       }catch{return '이 브라우저에 인증 정보를 저장할 수 없어요. 사이트 데이터 저장을 허용한 일반 브라우저에서 시도하세요.';}
+     }
+     const reply=code?await supabase.rpc('cc_redeem',{pid:String(pid),code,secret,browser_label:label})
+       :await supabase.rpc('cc_request',{pid:String(pid),label,secret});
+     const {data,error}=reply;
+     if(error||!data?.ok){
+       if(!previous)ccForgetDevice(secret);
+       if(error?.code==='P0001')return error.message;
+       if(error)return '요청이 완료되지 않았어요. 네트워크와 설치 SQL을 확인하세요.';
+       return ({limited:'입력 횟수를 초과했어요. 15분 뒤 다시 시도하거나 운영진에게 재발급을 요청하세요.',
+         full:'브라우저 두 개가 이미 연결되어 있어요. 승인 요청으로 교체해 주세요.',
+         email:'이메일 로그인 중에는 간편 인증을 사용할 수 없어요.'})[data?.reason]||
+         '이름과 코드를 확인하세요. 이미 사용했거나 만료된 코드는 재발급이 필요해요.';
+     }
+     seq.current=-1;setEasyNote('');
+     if(!await load(true))setEasyNote('처리가 끝났어요. 이 브라우저에서 새로고침하여 결과를 확인하세요.');
+     return '';
+   }catch{
+     seq.current=-1;await load(true);
+     return '연결 상태를 확인할 수 없어요. 새로고침 후 다시 확인해 주세요.';
+   }finally{changing.current=false;}
+ };
+ const disconnect=async()=>{
+   const waiting=pack.request?.status==='pending';
+   if(changing.current||(!pack.easy&&!waiting))return;
+   if(!confirm(waiting?'이 브라우저에서 보낸 요청을 취소할까요?':'이 브라우저만 연결을 해제할까요? 다른 브라우저와 경기 기록은 유지돼요.'))return;
+   changing.current=true;
+   try{
+     const secret=device();
+     if(secret){
+       const {error}=await supabase.rpc('cc_disconnect',{secret});
+       if(error)throw error;
+       ccForgetDevice(secret);
+     }
+     seq.current=-1;req.current++;setPack(ccEmpty);setEasyNote('');await load(true);
+   }catch{alert('요청을 처리하지 못했어요. 새로고침 후 현재 상태를 확인해 주세요.');}
+   finally{changing.current=false;}
+ };
+ const write=(op,kind,key,body)=>run(op,{kind,key:String(key),body,version:pack.entries.find(x=>x.kind===kind&&x.key===String(key))?.version||0});
+ return {...pack,...data,user,err,refresh:load,run,get,list,issue,decide,connect,disconnect,easyNote,me:data.players.find(p=>ccSame(p.id,pack.me))||null,
+  isAdmin:pack.role==='admin',canRecord:['admin','recorder'].includes(pack.role),canFinance:['admin','finance'].includes(pack.role),
+  put:(k,id,b)=>write('put',k,id,b),del:(k,id)=>write('del',k,id),
+  ballot:(date,value,pid)=>run('ballot',{date,value,pid}),setPaid:(pid,date,value)=>run('paid',{pid,date,value})};
+}
+function CCStyles({dark}){
+ return <style>{`
+ @media(max-width:639px){.cc-top-controls button[title="새로고침"]{display:none}.cc-top-controls button{flex-shrink:0}}
+ @media(max-width:390px){.cc-top-controls button[title="업데이트 공지 보기"]{display:none}}
+ @media(max-width:345px){.cc-top-controls button[title="운영진 로그인"] span{display:none}}
+ .cc-box,.cc-input,.cc-btn,.cc-btn2,.cc-note,.cc-title,.cc-row,.cc-grid{box-sizing:border-box;min-width:0}
+ .cc-box{background:${dark?'#152235':'#fff'};color:${dark?'#eff6ff':'#15263d'};border:1px solid ${dark?'#314259':'#dbe5f1'};border-radius:20px;padding:clamp(14px,3vw,24px);font-size:14px;line-height:1.6;box-shadow:0 5px 18px #19396808;overflow-wrap:anywhere;}
+ .cc-box+.cc-box{margin-top:14px}
+ .cc-shortage{border:1px solid ${dark?'#83581f':'#f2c983'};background:${dark?'#392915':'#fffaeb'};color:${dark?'#ffe0a2':'#884009'};padding:11px 14px;border-radius:14px;text-align:left;line-height:1.6}
+ .cc-meter{height:5px;overflow:hidden;border-radius:5px;background:#e99e332d;margin-top:8px}
+ .cc-meter>div{height:100%;border-radius:inherit;background:${dark?'#ffb649':'#d97706'}}
+ .cc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+ .cc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px}
+ .cc-btn,.cc-btn2{font-size:13px;font-weight:700;border-radius:12px;padding:10px 14px;min-height:40px;line-height:1.4;cursor:pointer;transition:filter .15s;max-width:100%;overflow-wrap:anywhere}
+ .cc-btn{background:#215ad4;color:white;border:1px solid #215ad4}
+ .cc-btn2{background:${dark?'#253955':'#edf3fd'};color:${dark?'#c5dbff':'#214679'};border:1px solid ${dark?'#3c5274':'#dbe6fa'}}
+ .cc-btn:hover,.cc-btn2:hover{filter:brightness(.93)}.cc-btn:disabled,.cc-btn2:disabled{opacity:.5;cursor:default}
+ .cc-input{width:100%;font-size:14px;border:1px solid ${dark?'#435671':'#cdd9ec'};border-radius:11px;padding:9px 10px;color:${dark?'#eff6ff':'#14203a'};background:${dark?'#0e1a2b':'#fff'};color-scheme:${dark?'dark':'light'}}
+ .cc-box label{font-size:13px;font-weight:650;min-width:0}.cc-note{font-size:12px;line-height:1.65;color:${dark?'#b6c9e3':'#526881'}}
+ .cc-title{font-weight:850;font-size:18px;letter-spacing:-.025em}.cc-box summary{cursor:pointer}
+ .cc-box :focus-visible,.cc-input:focus-visible{outline:3px solid #6098ff;outline-offset:2px}
+ .cc-box>div,.cc-box section,.cc-row>*{min-width:0;max-width:100%}
+ @media(max-width:500px){.cc-input{font-size:16px}.cc-btn,.cc-btn2{font-size:12px;padding:9px 11px}}
+ `}</style>
+}
+// 경기 시작에 필요한 최소 인원은 투표 현황에만 사용합니다.
+function ccMinimum(value){
+ const n=Number(value??0);
+ return Number.isInteger(n)&&n>=0&&n<=999?n:null;
+}
+function ccTurnout(ctx,date,s,rules){
+ const rows=ctx.records.filter(r=>r.date===date && ccActive(r));
+ const required=ccMinimum(rules?.minimum) || 0;
+ return {rows,required,shortage:s?.is_completed?0:Math.max(0,required-rows.length)};
+}
+function CCPolicy({rules,setRules,ctx,date}){
+ const change=(k,v)=>setRules(r=>({...r,[k]:v}));
+ const saved=ctx.schedules.find(s=>s.date===date);
+ const value=ccMinimum(rules.minimum);
+ const changed=(Number(saved?.cc_rules?.minimum)||0)!==value;
+ return <div className="cc-box space-y-3">
+  <div className="cc-row justify-between">
+   <label htmlFor="cc-minimum"><span className="block text-base font-extrabold">최소 시작 인원 (명)</span>
+    <span className="cc-note">{date||'경기 날짜 선택'}{changed?' · 저장 전 미리보기':''}</span>
+   </label>
+   <input id="cc-minimum" type="number" min="0" max="999" step="1" inputMode="numeric"
+     className="cc-input text-right font-bold tabular-nums" style={{width:110}}
+     placeholder="예) 10" value={rules.minimum??''} aria-invalid={value===null} aria-describedby="cc-min-help"
+     onChange={e=>change('minimum',e.target.value)}/>
+  </div>
+  <p id="cc-min-help" className="cc-note">인원이 부족할 때만 안내해요. 비워 두거나 0을 입력하면 안내를 끕니다. 인원이 모여도 마감 전까지 계속 신청할 수 있어요.</p>
+  {value===null?<p role="alert" className="text-sm font-bold text-rose-500">0부터 999 사이의 정수를 입력하세요.</p>:
+   <CCSeats ctx={ctx} date={date} draft={rules}/>}
+  <details className="border-t border-slate-400/25 pt-3">
+   <summary className="font-bold">추가 설정 · 신청 자격과 입금 기한</summary>
+   <div className="cc-grid mt-4">
+    <label>입금 제한 시간 (시간)<input type="number" min="0" max="999" value={rules.hours||''} placeholder="0 = 제한 없음" onChange={e=>change('hours',Math.max(0,Math.min(999,Math.floor(Number(e.target.value)))))} className="cc-input"/></label>
+    <label>스타즈 우선 신청 종료 (한국 시각)<input className="cc-input" type="datetime-local" value={rules.priority||''} onChange={e=>change('priority',e.target.value)}/></label>
+   </div>
+   <div className="cc-row my-3">{[['verified','연결된 회원만 투표'],['noGuests','게스트 신청 닫기']].map(([k,l])=><label key={k}><input type="checkbox" checked={!!rules[k]} onChange={e=>change(k,e.target.checked)}/> {l}</label>)}</div>
+   <p className="cc-note font-semibold mb-2">{rules.verified?'이 경기에서는 인증한 회원만 본인 이름으로 신청할 수 있어요.':'기본 설정으로 로그인 없이 투표할 수 있어요. 이름을 고르면 다른 회원의 신청도 변경할 수 있어요.'}</p>
+   <p className="cc-note">게스트와 입금 확인 전인 신청자도 인원에 포함해요. 입금 제한 시간을 설정하면 신청 시점부터 기한을 계산해요. 기한이 지난 미입금 신청은 인원에서 빠져요. 기존 신청자의 기한은 유지돼요.</p>
+  </details>
+ </div>
+}
+function CCSeats({ctx,date,draft,home=false}){
+ const s=ctx.schedules.find(x=>x.date===date);
+ if(!s&&!draft) return null;
+ const cfg=draft||s?.cc_rules||{};
+ const {rows,required,shortage}=ccTurnout(ctx,date,s,cfg);
+ const ids=new Set(rows.map(r=>String(r.player_id)));
+ const ps=ctx.players.filter(p=>ids.has(String(p.id)));
+ const stats=[['남성',ps.filter(p=>p.gender==='남성').length],['여성',ps.filter(p=>p.gender==='여성').length],['게스트',ps.filter(p=>p.group==='게스트').length]];
+ if(!home&&!shortage)stats.unshift(['전체',rows.length]);
+ return <div className="space-y-2 my-2 text-xs" data-cc-turnout={date}>
+  <div role="status" aria-live="polite" aria-atomic="true" className={shortage?'':'sr-only'}>
+   {shortage>0&&<div data-cc-shortage={shortage} className="cc-shortage">
+    <div className="cc-row justify-between"><span className="text-sm font-extrabold">최소 인원 미달</span>
+     <strong className="text-base tabular-nums">{shortage}명 부족</strong></div>
+    <p className="font-semibold tabular-nums">현재 {rows.length}명 · 최소 {required}명</p>
+    <div aria-hidden="true" className="cc-meter"><div style={{width:(100*rows.length/required)+'%'}}/></div>
+   </div>}
+  </div>
+  <div className="cc-row">{stats.map(([l,n])=><span key={l} className="font-bold rounded-full px-2.5 py-1 bg-blue-500/10">{l} {n}명</span>)}</div>
+  {!s?.is_completed&&!draft&&<>
+   {cfg.verified && <p>연결된 회원만 신청할 수 있어요.</p>}
+   {cfg.priority && Date.parse(cfg.priority+'+09:00')>Date.now() && <p>스타즈 우선 신청 · {cfg.priority.replace('T',' ')}까지</p>}
+   {cfg.hours>0 && <p>일반·게스트는 신청 후 {cfg.hours}시간 이내에 입금 확인이 필요해요.</p>}
+  </>}
+ </div>
+}
+function CCAdminAccounts({ctx}){
+ const [email,E]=useState(''), [role,R]=useState('member'), [pid,P]=useState('');
+ async function save(value){
+  if(!email.trim()||!confirm(email+' 계정을 '+(ccRoleText[value]||'연결 해제')+' 처리할까요?'))return;
+  if(await ctx.run('account',{email,value,pid})){E('');R('member');P('');}
+ }
+ return <details className="cc-box"><summary className="cc-title">계정 연결 및 역할 관리</summary>
+  <p className="cc-note my-3">본인 확인을 마친 회원의 가입 이메일을 선수와 연결하세요. 회계 담당은 장부·영수증, 기록 담당은 팀·출석·전광판, 관리자는 전체 메뉴를 편집합니다. 이메일 하나당 선수 한 명만 연결됩니다.</p>
+  <div className="cc-grid">
+   <label>인증한 이메일<input type="email" className="cc-input" value={email} onChange={e=>E(e.target.value)}/></label>
+   <label>선수<select className="cc-input" value={pid} onChange={e=>P(e.target.value)}><option value="">연결 안 함</option>{ctx.players.map(p=><option key={p.id} value={p.id}>{p.name} · {p.gender} · {String(p.id).slice(-5)}</option>)}</select></label>
+   <label>역할<select className="cc-input" value={role} onChange={e=>R(e.target.value)}>{Object.entries(ccRoleText).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+  </div>
+  <div className="cc-row my-3"><button className="cc-btn" onClick={()=>save(role)}>연결 및 권한 저장</button><button className="cc-btn2" onClick={()=>save('remove')}>연결 해제</button></div>
+  {ctx.accounts.map(a=><button key={a.email} onClick={()=>{E(a.email);R(a.role);P(a.player||'')}} className="w-full text-left py-2 border-t border-slate-400/25">{a.email} · {ccRoleText[a.role]} · {ctx.players.find(p=>ccSame(p.id,a.player))?.name||'미연결'}</button>)}
+ </details>
+}
+function CCProfiles({ctx}){
+ const [pid,set]=useState('');
+ const player=ctx.players.find(p=>ccSame(p.id,pid));
+ return <details className="cc-box"><summary className="cc-title">포지션 · 가입일 · 휴식 기간</summary>
+  <select className="cc-input mt-3" value={pid} onChange={e=>set(e.target.value)}><option value="">선수 선택</option>{ctx.players.map(p=><option key={p.id} value={p.id}>{p.name} · {p.gender}</option>)}</select>
+  {player&&<CCProfileEditor key={pid+JSON.stringify(player.ccProfile)} p={player} ctx={ctx}/>}
+ </details>
+}
+function CCProfileEditor({p,ctx}){
+ const [form,set]=useState({position:'올라운더',style:'균형형',foot:'양발',keeper:'가능',intensity:'보통',...p.ccProfile});
+ const bind=k=>({value:form[k]||'',onChange:e=>set({...form,[k]:e.target.value})});
+ async function save(){
+  if(form.restTo&&(!form.restFrom||form.restTo<form.restFrom))return alert('휴식 시작일과 종료일을 확인하세요.');
+  if(await ctx.put('profile',p.id,form))alert('프로필을 저장했습니다.');
+ }
+ return <div className="space-y-3 mt-3"><div className="cc-grid">
+ {Object.entries({position:['주 포지션','피보','아라','픽소','골레이로','올라운더'],style:['플레이 성향','공격형','수비형','균형형'],foot:['주발','왼발','오른발','양발'],keeper:['골키퍼','가능','불가','선호'],intensity:['선호 강도','가볍게','보통','적극적으로']}).map(([k,[l,...opts]])=><label key={k}>{l}<select {...bind(k)} className="cc-input">{opts.map(o=><option key={o}>{o}</option>)}</select></label>)}
+ {Object.entries({join:'최초 가입일',restFrom:'휴식 시작',restTo:'휴식 종료 (공란은 무기한)'}).map(([k,l])=><label key={k}>{l}<input type="date" className="cc-input" {...bind(k)}/></label>)}</div>
+ <p className="cc-note">가입 전과 휴식 중인 경기, 신청 자격이 없던 경기와 입금 기한이 만료된 신청은 결장에서 제외해요. 참가한 기록은 그대로 인정합니다.</p>
+ {(form.breaks||[]).map((x,i)=><button key={i} className="cc-btn2" onClick={()=>set({...form,breaks:form.breaks.filter((_,j)=>j!==i)})}>{x.from} ~ {x.to} 지우기</button>)}
+ <div className="cc-row">{form.restFrom&&form.restTo&&form.restFrom<=form.restTo&&<button className="cc-btn2" onClick={()=>set({...form,breaks:[...(form.breaks||[]),{from:form.restFrom,to:form.restTo}],restFrom:'',restTo:''})}>기존 휴식 이력에 추가</button>}<button className="cc-btn" onClick={save}>선수 정보 저장</button></div></div>
+}
+function CCDay({ctx}){
+ return <div className="cc-row"><label className="flex-1">경기 선택<select className="cc-input" value={ctx.selectedDate} onChange={e=>ctx.setSelectedDate(e.target.value)}>{!ctx.schedules.some(s=>s.date===ctx.selectedDate)&&<option value={ctx.selectedDate}>{ctx.selectedDate} · 미등록</option>}{ctx.schedules.slice().reverse().map(s=><option value={s.date} key={s.date}>{s.date} · {s.is_completed?'종료':(s.location||'미정').split('\n')[0]}</option>)}</select></label><button className="cc-btn2 mt-4" onClick={()=>ctx.openVote(ctx.selectedDate)}>투표</button></div>
+}
+function CCAttendance({ctx}){
+ const date=ctx.selectedDate, rows=ctx.records.filter(r=>r.date===date), s=ctx.schedules.find(s=>s.date===date);
+ const [search,S]=useState('');
+ const ready=rows.filter(ccPresent).length, pending=rows.filter(r=>ccActive(r)&&!ccPresent(r)).length;
+ const change=(pid,value)=>{
+   let minutes=0;
+   if(value==='late'){const n=prompt('지각 시간(분)을 입력하세요.','10'); if(n==null || !Number.isInteger(+n)|| +n<0)return;minutes=+n;}
+   ctx.run('check',{date,pid,value,minutes});
+ };
+ return <section className="cc-box space-y-3">
+  <div className="cc-row justify-between"><h2 className="cc-title">현장 출석</h2><span className="cc-note">{s?.is_completed?'종료된 경기':'출석 '+ready+'명 · 미확인 '+pending+'명'}</span></div>
+  <CCDay ctx={ctx}/><CCSeats ctx={ctx} date={date}/>
+  {!s?.is_completed&&<div className="cc-row"><button className="cc-btn" disabled={!pending} onClick={()=>{if(confirm('미확인 '+pending+'명을 출석으로 바꿀까요? 미입금 여부는 그대로 남아요.'))change(null,'bulk')}}>전체 출석 처리</button>
+  <button className="cc-btn2" onClick={()=>ctx.navigate('teams')}>팀 배정 · 기록</button></div>}
+  <input className="cc-input" placeholder="선수명 검색" value={search} onChange={e=>S(e.target.value)}/>
+  {rows.map(r=>{
+   const p=ctx.players.find(p=>p.id===r.player_id);
+   if(!p||!p.name.includes(search.trim()))return null;
+   return <div key={p.id} className="cc-row border-t border-slate-400/20 pt-3">
+    <div className="flex-1" style={{minWidth:120}}><b>{p.name}</b> · {ccStatusName[r.cc_status]} {r.cc_status==='late'&&r.cc_minutes+'분'}
+    <p className="cc-note">{['wait','expired'].includes(r.cc_status)?'':(r.cc_group||p.group)==='스타즈'?'참가비 면제':r.is_paid?'입금 완료':'미입금'} {r.cc_offer_until&&'· '+new Date(r.cc_offer_until).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+'까지'}</p></div>
+    {!s?.is_completed&& !['wait','expired'].includes(r.cc_status)&&<div className="cc-row">{['present','late','absent'].map(v=><button key={v} onClick={()=>change(p.id,v)} className={v===r.cc_status?'cc-btn':'cc-btn2'}>{ccStatusName[v]}</button>)}</div>}
+   </div>;
+  })}
+  {s&&!s.is_completed&&<button disabled={!!pending||!ready} className="cc-btn" onClick={ctx.finish}>출석 확정 및 경기 종료</button>}
+  <p className="cc-note">결석자는 노쇼로 표시하고 지각자는 분 단위로 수정해 주세요. 경기 종료 후 출석 통계가 반영되며 24시간 동안 시상 투표를 받습니다.</p>
+ </section>;
+}
+function CCHub({ctx}){
+ const n=ctx.get('notice','global',{}), seen=ctx.list('seen').filter(x=>x.body.updatedAt===n.updatedAt);
+ const future=ctx.schedules.filter(s=>!s.is_completed&&s.date>=getTodayDateString());
+ const [onlyShort,setOnlyShort]=useState(false);
+ const shortGames=future.filter(s=>ccTurnout(ctx,s.date,s,s.cc_rules).shortage>0);
+ return <div className="space-y-4">
+ <section className="cc-box space-y-3">
+  <div className="cc-row justify-between"><h2 className="cc-title">총총 FC · 운영실</h2><span className="cc-note">{ccRoleText[ctx.role]||'계정 미연결'} {ctx.me?.name}</span></div>
+  <div className="cc-row">{[['pitch','출전 분석 · 친선전'],['awards','시상 · 성장 · 시즌 카드'],['club','동아리 · 설문 · 구장'],['live_board','전광판'],...(ctx.isAdmin?[['attendance','경기 등록 · 최소 인원']]:[])].map(([id,label])=><button key={id} data-cc-jump="1" className="cc-btn2" onClick={()=>ctx.navigate(id)}>{label}</button>)}</div>
+  {!ctx.user&&!ctx.me&&<div className="cc-row"><p className="cc-note flex-1">일반 경기는 로그인 없이 투표하세요. 간편 인증을 하면 내 알림, 설문, 구장 평가, 시상 투표도 이용할 수 있어요.</p><button className="cc-btn2" onClick={ctx.openEasy}>간편 인증</button></div>}
+  {ctx.user&&!ctx.me&&<p className="cc-note">개인 알림, 설문, 시상 투표는 이메일 계정에 선수를 연결한 뒤 이용할 수 있어요.</p>}
+  {ctx.isAdmin&&<div className="cc-row"><button className="cc-btn" onClick={()=>ccScrollAdmin()}>인증 요청 관리</button>
+   <button className="cc-btn2" onClick={()=>ccScrollAdmin('cc-easy-admin')}>예비 코드 관리 · 엑셀</button></div>}
+  <CCEasyStatus ctx={ctx}/>
+  <div className="flex gap-2 sm:hidden">
+   <button className="cc-btn2" onClick={()=>ctx.refresh()}>새로고침</button>
+   <button className="cc-btn2" onClick={ctx.openNotes}>업데이트 공지</button>
+  </div>
+  {n.text&&ctx.isAdmin&&<p className="cc-note">긴급 공지 확인 {seen.length}명 · {seen.map(x=>ctx.players.find(p=>x.key==='global:'+p.id)?.name).filter(Boolean).join(', ')}</p>}
+ </section>
+ {ctx.isAdmin&&<CCApprovalAdmin ctx={ctx}/>}
+ {future.length>0 && <section className="cc-box space-y-3">
+  <div className="cc-row justify-between">
+   <h2 className="cc-title">다가오는 경기</h2>
+   <button type="button" data-cc-only-short aria-pressed={onlyShort} className={onlyShort?'cc-btn':'cc-btn2'}
+    onClick={()=>setOnlyShort(v=>!v)}>{onlyShort?'전체 경기 보기':'미달 경기만 보기'} · {onlyShort?future.length:shortGames.length}건</button>
+  </div>
+  {onlyShort&&!shortGames.length&&<p className="cc-note">현재 최소 인원에 미달한 경기가 없어요.</p>}
+  {(onlyShort?shortGames:future).map(s=>{
+   const time=(day,t)=>Date.parse(day+'T'+String(t).slice(0,5)+':00+09:00');
+   const closed=Date.now()>=Math.min(time(s.date,s.start_time||'20:00'),time(s.deadline_date||s.date,s.deadline_time||'18:00'));
+   return <div key={s.date} className="border-t border-slate-400/25 pt-3">
+    <div className="cc-row justify-between"><div><b>{s.date} · {String(s.start_time||'20:00').slice(0,5)}</b>
+    <p className="cc-note">{parseMatchLocation(s.location).mapQuery||'장소 미정'} · {parseVoteSetting(s.vote_gender).gender==='all'?'혼성':parseVoteSetting(s.vote_gender).gender+'만'}</p></div>
+    <button type="button" className="cc-btn2" disabled={closed&&!ctx.isAdmin} onClick={()=>ctx.openVote(s.date)}>{closed?(ctx.isAdmin?'명단 관리':'투표 마감'):'투표하기'}</button></div>
+    <CCSeats ctx={ctx} date={s.date}/>
+   </div>;
+  })}
+ </section>}
+ {ctx.canRecord&&<CCAttendance ctx={ctx}/>}
+ {ctx.isAdmin&&<><CCProfiles ctx={ctx}/><CCAdminAccounts ctx={ctx}/><CCEasyAdmin ctx={ctx}/></>}
+ </div>
+}
+// 고정 배정과 초대자 묶음을 유지한 후보를 여러 번 만들어 인원·성별·레벨·포지션·동반 횟수를 비교합니다.
+function ccBuildTeams(ctx,count,mode,pins) {
+ const rows=ctx.pool.filter(r=>r.date===ctx.selectedDate);
+ const list=ctx.players.filter(p=>rows.some(r=>r.player_id===p.id)).map(p=>({...p,lv:calculateDynamicLevel(p,ctx.completed,ctx.schedules,ctx.players)}));
+ if(!Number.isInteger(count)||count<2||count>Math.min(24,list.length))throw Error('팀 수는 2 이상, 참가 인원 이하여야 합니다.');
+ const blocks=[],assigned=new Set();
+ const add=group=>{
+   const locks=[...new Set(group.map(p=>Number(pins[p.id])).filter(Boolean))];
+   if(locks.length>1||locks[0]>count) throw Error('초대자와 게스트는 한 팀이어야 합니다. 고정 팀 설정을 확인하세요.');
+   blocks.push({group,lock:locks[0]});group.forEach(p=>assigned.add(p.id));
+ };
+ for(const p of list.filter(p=>p.group!=='게스트'))add([p,...list.filter(g=>g.group==='게스트'&&g.stars_type===p.name&&!assigned.has(g.id))]);
+ for(const g of list)if(!assigned.has(g.id))add([g]);
+ if(blocks.length<count)throw Error('초대자 묶음을 유지할 수 있게 팀 수를 줄여주세요.');
+ const recent=ctx.schedules.filter(s=>s.is_completed&&s.date<ctx.selectedDate).slice(-6);
+ const pairs=new Map();
+ if(mode==='친목')for(const s of recent){
+   const past=ctx.completed.filter(r=>r.date===s.date&&Number(r.team)>0);
+   past.forEach(r=>past.forEach(z=>{if(z.team===r.team&&z.player_id!==r.player_id){const k=r.player_id+'|'+z.player_id;pairs.set(k,(pairs.get(k)||0)+1);}}))
+ }
+ const avg=list.reduce((a,p)=>a+p.lv,0)/list.length;
+ const score=team=>{
+   let cost=100*Math.pow(team.length-list.length/count,2);
+   if(mode==='랜덤')return cost;
+   const n=f=>team.filter(f).length;
+   const dev=team.reduce((a,p)=>a+p.lv-avg,0);
+   cost+=dev*dev*(mode==='밸런스'?6:1.6);
+   cost+=9*(n(p=>p.gender==='여성')**2+n(p=>p.gender==='남성')**2);
+   const positionWeight=mode==='포지션'?9:1.2;
+   for(const k of ['피보','아라','픽소','골레이로','공격형','수비형'])cost+=positionWeight*n(p=>p.ccProfile?.position===k||p.ccProfile?.style===k)**2;
+   cost+=positionWeight*n(p=>['선호','가능'].includes(p.ccProfile?.keeper))**2;
+   if(mode==='친목')team.forEach((p,i)=>team.slice(i+1).forEach(z=>{cost+=10*(pairs.get(p.id+'|'+z.id)||0)}));
+   return cost;
+ };
+ let best,low=Infinity;
+ for(let i=0;i<(mode==='랜덤'?4:80);i++){
+  const teams=Array.from({length:count},()=>[]);
+  const shuffled=blocks.map(b=>({...b,r:Math.random()})).sort((a,b)=>Number(!!b.lock)-Number(!!a.lock)||b.group.length-a.group.length||a.r-b.r);
+  for(const {group,lock} of shuffled){
+   let next=lock-1;
+   if(!lock){
+    const costs=teams.map(t=>score([...t,...group])-score(t)+Math.random()*(i%9+1));
+    next=costs.indexOf(Math.min(...costs));
+   }
+   teams[next].push(...group);
+  }
+  if(teams.some(t=>!t.length))continue;
+  const c=teams.reduce((a,t)=>a+score(t),0);
+  if(c<low){best=teams;low=c;}
+ }
+ if(!best) throw Error('빈 팀이 생겨요. 고정 인원이나 팀 수를 조정하세요.');
+ return best;
+}
+function CCLineup({ctx,count,mode,setMode,pins,setPins}){
+ const rows=ctx.pool.filter(r=>r.date===ctx.selectedDate);
+ return <section className="cc-box space-y-3">
+ <div className="cc-row justify-between"><b>자동 배정 기준</b><button onClick={()=>ctx.navigate('hub')} className="cc-btn2">출석 관리</button></div>
+ <div className="cc-row">{['밸런스','친목','포지션','랜덤'].map(m=><button key={m} className={mode===m?'cc-btn':'cc-btn2'} onClick={()=>setMode(m)}>{m}</button>)}</div>
+ <p className="cc-note">{({밸런스:'평균 레벨과 남녀 구성을 고르게 맞춰요.',친목:'지난 6경기에서 함께 뛴 조합을 분산해요.',포지션:'성향과 골키퍼 가능 인원까지 분산해요. 운영실에서 선수 정보를 설정하세요.',랜덤:'고정 선수, 초대자 묶음, 인원 균형만 고려해 무작위로 나눠요.'})[mode]} 위의 팀 자동 배정을 눌러 명단을 확인하세요.</p>
+ <details><summary className="font-bold">고정 선수 설정 · {Object.values(pins).filter(Boolean).length}명</summary>
+ <div className="cc-grid my-3">{rows.map(r=>{const p=ctx.players.find(p=>p.id===r.player_id);return p?<label key={p.id}>{p.name} · {p.ccProfile?.position||'미지정'}<select className="cc-input" value={pins[p.id]||''} onChange={e=>setPins({...pins,[p.id]:e.target.value})}><option value="">자동 배정</option>{Array.from({length:Math.min(24,Math.max(0,Number(count)||0))},(_,i)=><option key={i} value={i+1}>팀 {i+1}</option>)}</select></label>:null})}</div>
+ <button className="cc-btn2" onClick={()=>setPins({})}>고정 해제</button></details></section>
+}
+
+// 이메일 가입과 무관한 회원용 일회성 연결 화면입니다.
+// 회원이 이름을 선택하면 관리자가 홈페이지에서 요청한 브라우저를 승인합니다.
+function ccDeviceHint(){
+ if(typeof navigator==='undefined')return '내 브라우저';
+ const ua=navigator.userAgent||'';
+ const os=/iPhone/i.test(ua)?'아이폰':/iPad/i.test(ua)?'아이패드':/Android/i.test(ua)?'안드로이드':/Macintosh/.test(ua)?'Mac':/Windows/.test(ua)?'PC':'';
+ const app=/KAKAOTALK/i.test(ua)?'카카오톡':/SamsungBrowser/i.test(ua)?'삼성 인터넷':/Edg/i.test(ua)?'Edge':/Firefox|FxiOS/i.test(ua)?'Firefox':/Chrome|CriOS/i.test(ua)?'크롬':/Safari/i.test(ua)?'Safari':'브라우저';
+ return (os+' '+app).trim();
+}
+function CCPendingStatus({ctx}){
+ const r=ctx.request;
+ if(r?.status!=='pending')return null;
+ const p=ctx.players.find(v=>ccSame(v.id,r.pid));
+ const time=iso=>new Date(iso).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ return <section className="cc-box space-y-3" aria-live="polite">
+   <div className="cc-row justify-between"><h3 className="cc-title">운영진 승인 대기 중</h3>
+     <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/15 text-amber-600">48시간 유효</span>
+   </div>
+   <div className="rounded-2xl bg-blue-500/10 px-4 py-3">
+     <p className="font-bold break-words">{p?.name||'회원'} · {r.label}</p>
+     <p className="cc-note mt-1">{time(r.requested_at)} 요청 · {time(r.expires_at)} 만료 (한국 시간)</p>
+   </div>
+   <p className="text-sm font-semibold">요청을 보냈어요. 따로 연락할 필요 없이 이 창을 닫아도 돼요.</p>
+   <p className="cc-note">승인 후 이 브라우저에서 자동으로 연결돼요. 기다리는 동안에도 일반 경기에는 투표할 수 있어요.</p>
+   <div className="cc-row"><button type="button" className="cc-btn2" onClick={()=>ctx.refresh(true)}>승인 확인</button>
+    <button type="button" className="cc-btn2" onClick={ctx.disconnect}>요청 취소</button></div>
+ </section>;
+}
+function CCEasyModal({ctx,initial,onClose}){
+ const ref=React.useRef(null);
+ const waiting=ctx.request?.status==='pending';
+ const list=ctx.players.filter(p=>p.group!=='게스트').sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+ const [selected,setSelected]=useState(()=>waiting?String(ctx.request.pid):list.some(p=>ccSame(p.id,initial))?String(initial):'');
+ const [label,setLabel]=useState(()=>waiting?ctx.request.label:ccDeviceHint());
+ const [backup,setBackup]=useState(false);
+ const [code,setCode]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
+ const clean=code.trim().replace(/[-\s]/g,'').toUpperCase();
+ useEffect(()=>{
+   const el=ref.current;
+   if(!el)return;
+   if(el.showModal)el.showModal();else el.setAttribute('open','');
+   return ()=>el.close?.();
+ },[]);
+ const submit=async e=>{
+   e.preventDefault();
+   if(busy)return;
+   if(!selected||!list.some(p=>ccSame(p.id,selected)))return setError('본인 이름을 선택해 주세요.');
+   
+   if(backup&&!/^[0-9A-F]{12}$/.test(clean))return setError('운영진이 따로 발급한 12자리 코드만 입력할 수 있어요.');
+   setBusy(true);setError('');
+   const msg=await ctx.connect(selected,label.trim()||ccDeviceHint(),backup?clean:null);
+   setBusy(false);
+   if(msg)setError(msg);
+   else {setCode('');onClose();}
+ };
+ return <dialog id="cc-easy-modal" aria-labelledby="cc-easy-title" ref={ref}
+    onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
+    className="p-0 rounded-3xl m-auto shadow-2xl bg-transparent backdrop:bg-slate-950/60"
+    style={{width:'min(92vw,440px)',maxHeight:'90dvh',overflowY:'auto',colorScheme:ctx.darkMode?'dark':'light'}}>
+    <form onSubmit={submit} className="cc-box space-y-4" autoComplete="off">
+      <div className="cc-row justify-between">
+       <div><p className="text-xs font-bold tracking-widest text-blue-500 mb-1">총총 FC</p>
+       <h2 className="cc-title" id="cc-easy-title">선수 간편 인증</h2></div>
+       <button type="button" className="cc-btn2" disabled={busy} onClick={onClose}>닫기</button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+       {['승인 요청','코드 입력'].map((t,i)=><button type="button" key={t} aria-pressed={backup===!!i} className={backup===!!i?'cc-btn':'cc-btn2'} disabled={busy} onClick={()=>{setBackup(!!i);setError('')}}>{t}</button>)}
+      </div>
+      {waiting&&!backup?<CCPendingStatus ctx={ctx}/>:<>
+       <p className="cc-note">{backup?'운영진에게 별도로 받은 12자리 예비 코드가 있을 때만 사용하세요.':'일반 경기에는 로그인 없이 투표할 수 있어요. 인증하면 시상 투표와 개인 알림을 이용할 수 있어요.'}</p>
+       <label className="block" htmlFor="cc-easy-name">내 이름
+        <select id="cc-easy-name" disabled={busy||waiting} className="cc-input block mt-1" value={selected} onChange={e=>{setSelected(e.target.value);setError('')}}>
+          <option value="">선수 선택</option>
+          {list.map(p=><option key={p.id} value={String(p.id)}>{p.name} · {p.gender} · {p.group||'일반'} · {String(p.id).slice(-6)}</option>)}
+        </select>
+       </label>
+       <label className="block" htmlFor="cc-device-label">브라우저 별칭
+        <input className="cc-input block mt-1" id="cc-device-label" maxLength={40} value={label} placeholder="비워 두면 자동으로 입력돼요" disabled={busy||waiting} onChange={e=>{setLabel(e.target.value);setError('')}}/>
+       </label>
+       {backup?<><label className="block" htmlFor="cc-easy-code">일회용 예비 코드
+        <input id="cc-easy-code" className="cc-input block mt-1 font-mono uppercase tracking-wider" placeholder="AB12-CD34-EF56"
+          maxLength={32} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} disabled={busy}
+          value={code} onChange={e=>{setCode(e.target.value); setError('')}}/>
+       </label><p className="cc-note">발급 후 7일 이내 한 번 사용 가능해요. 하이픈 없이도 입력할 수 있어요.</p></>:
+       <div className="bg-blue-500/10 rounded-xl p-3 text-sm leading-relaxed">
+         이름을 고르고 <b>인증 요청하기</b>를 누르세요. 별칭은 자동으로 채워져요. 운영진이 홈페이지에서 승인하면 바로 연결돼요.
+       </div>}
+       {error && <p role="alert" className="text-sm font-bold text-rose-500">{error}</p>}
+       <button type="submit" className="cc-btn w-full" disabled={busy}>{busy?'확인 중…':backup?'인증 완료':'인증 요청하기'}</button>
+      </>}
+      <p className="cc-note">선수당 브라우저 2개까지 연결돼요. 세 번째는 승인 시 기존 연결 한 개를 선택해 교체합니다. 공용 기기와 시크릿 창은 피하세요.</p>
+    </form>
+ </dialog>;
+}
+function ccScrollAdmin(id='cc-approval-admin'){
+ window.setTimeout(()=>document.getElementById(typeof id==='string'?id:'cc-approval-admin')?.scrollIntoView({behavior:'smooth',block:'start'}),100);
+}
+function CCEasyStatus({ctx}){
+ if(ctx.user)return null;
+ if(ctx.request?.status==='pending')return <CCPendingStatus ctx={ctx}/>;
+ if(ctx.easy&&ctx.me)return <div className="cc-row justify-between bg-emerald-500/10 rounded-2xl p-3 text-sm">
+   <div className="flex-1"><b>{ctx.me.name} 님 · 인증 완료</b><p className="cc-note">{ctx.request?.label||'이 브라우저'}에서 자동으로 연결돼요.</p></div>
+   <button type="button" className="cc-btn2" onClick={ctx.disconnect}>연결 해제</button>
+ </div>;
+ if(ctx.easyNote)return <div role="status" className="cc-row p-3 rounded-xl text-sm bg-amber-500/10">
+    <span className="flex-1">{ctx.easyNote}</span><button type="button" className="cc-btn2" onClick={ctx.openEasy}>간편 인증</button>
+ </div>;
+ return null;
+}
+function CCApprovalsNotice({ctx}){
+ const count=ctx.links.filter(x=>x.status==='pending').length;
+ if(!ctx.isAdmin||!count)return null;
+ return <div className="cc-row justify-between rounded-2xl p-3 bg-amber-500/10">
+  <span className="text-sm font-bold" role="status">승인 대기 중인 인증 요청 {count}건</span>
+  <button type="button" className="cc-btn2" onClick={()=>{ctx.navigate('hub');ccScrollAdmin();}}>요청 확인하기</button>
+ </div>
+}
+
+// 관리자만 요청 목록을 조회하고 브라우저를 승인할 수 있습니다.
+function CCApprovalAdmin({ctx}) {
+  if(!ctx?.isAdmin) return null;
+  return <CCApprovalPanel key={ctx.user?.id || ctx.user?.email || 'admin'} ctx={ctx}/>;
+}
+
+const ccApprovalActions = {
+  request:'연결 요청', approve:'승인', reject:'거절', cancel:'요청 취소',
+  revoke:'운영진 해제', disconnect:'본인 해제', expire:'기한 만료', replace:'기기 교체',
+  redeem:'코드 인증', issue:'코드 발급', reissue:'코드 재발급', invalidate:'인증 무효화'
+};
+const ccApprovalDate = iso => iso && Number.isFinite(Date.parse(iso)) ?
+  new Date(iso).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}) : '기록 없음';
+const ccDeviceSummary = link => (link.label || '이름 없는 브라우저')+' · '+String(link.id).slice(-6);
+const ccConnectionType = link => link.method==='code' ? '코드 인증' : '운영진 승인';
+
+function CCApprovalRequest({link,person,locked,active,duplicates,now,busy,decide}) {
+  const [removeId,setRemoveId] = useState('');
+  const replace = active.length===2;
+  const removal = replace ? active.find(x=>String(x.id)===removeId) : null;
+  const remaining = Date.parse(link.expires_at)-now;
+  const valid = remaining>0;
+  const badge = active.length===0 ? '첫 번째 연결' : active.length===1 ? '두 번째 연결' : '세 번째 요청 · 교체 필요';
+  const canApprove = !locked && !busy && valid && active.length<=2 && (!replace || !!removal);
+  const tone = !active.length ? 'bg-emerald-500/15' : active.length===1 ? 'bg-sky-500/15' : 'bg-amber-500/20';
+  return <article data-cc-request={link.id} data-cc-pid={link.pid} aria-label={person+' 연결 요청'} className="p-4 space-y-3 rounded-2xl border border-slate-400/30">
+    <div className="cc-row justify-between">
+      <strong className="text-base">{person}</strong>
+      <span className={'px-2.5 py-1 rounded-full font-bold text-xs '+tone}>{badge}</span>
+    </div>
+    {duplicates>1 && <p className="bg-amber-500/15 p-2.5 rounded-xl font-bold text-sm">같은 선수의 대기 요청 {duplicates}건 · 중복 요청은 어떤 브라우저인지 확인한 뒤 승인하세요.</p>}
+    <div className="rounded-xl px-3 py-2 bg-slate-400/10">
+      <p className="font-bold break-words">{link.label}</p>
+      <p className="cc-note">요청 {ccApprovalDate(link.requested_at)} · 현재 연결 {active.length}/2</p>
+      <p className="cc-note">만료 {ccApprovalDate(link.expires_at)}</p>
+    </div>
+    {locked ? <p className="cc-note">{locked}</p> : <>
+      {!valid && <p className="cc-note">요청 기한을 확인하고 목록을 새로고침하세요.</p>}
+      {active.length===1 && <div className="cc-note">기존 연결 유지 · {ccDeviceSummary(active[0])} · {ccApprovalDate(active[0].approved_at)} 연결</div>}
+      {replace && <div className="p-3 space-y-2 rounded-xl bg-amber-500/10">
+        <p className="font-bold">연결된 두 기기 중 어떤 기기를 해제할까요?</p>
+        {active.map((device,i)=><div key={device.id}>
+          <p className="font-semibold">{i+1}. {ccDeviceSummary(device)}</p>
+          <p className="cc-note">연결 {ccApprovalDate(device.approved_at)} · 최근 사용 {ccApprovalDate(device.last_seen)}</p>
+        </div>)}
+        <label className="block">교체할 기존 기기
+          <select data-cc-replace className="cc-input mt-1" value={removeId} disabled={!!busy} onChange={e=>setRemoveId(e.target.value)}>
+            <option value="">직접 선택하세요</option>
+            {active.map((device,i)=><option key={device.id} value={device.id}>{i+1}. {ccDeviceSummary(device)}</option>)}
+          </select>
+        </label>
+        <p className="cc-note">승인하면 선택한 기기 한 대만 즉시 해제되고 다른 기기는 그대로 유지돼요.</p>
+      </div>}
+      {active.length>2 && <p className="cc-note">기기 수를 확인하고 연결 관리에서 먼저 정리하세요.</p>}
+      <div className="cc-row">
+        <button data-cc-approve type="button" className="cc-btn flex-1" disabled={!canApprove}
+          onClick={()=>{if(canApprove)decide('approve',link,removal);}}>승인</button>
+        <button data-cc-reject type="button" className="cc-btn2" disabled={!!busy} onClick={()=>decide('reject',link)}>거절</button>
+      </div>
+    </>}
+  </article>;
+}
+
+function CCApprovalPanel({ctx}) {
+  const [tab,setTab]=useState('pending');
+  const [filter,setFilter]=useState('all');
+  const [search,setSearch]=useState('');
+  const [busy,setBusy]=useState('');
+  const [message,setMessage]=useState('');
+  const [now,setNow]=useState(Date.now);
+  const inFlight=React.useRef(false);
+  useEffect(()=>{
+    const id=window.setInterval(()=>setNow(Date.now()),5000);
+    const update=()=>setNow(Date.now());
+    window.addEventListener('focus',update);
+    return ()=>{window.clearInterval(id);window.removeEventListener('focus',update);};
+  },[]);
+  const players = new Map((ctx.players||[]).map(p=>[String(p.id),p]));
+  const emails = new Set((ctx.accounts||[]).filter(a=>a.player!=null).map(a=>String(a.player)));
+  const lockText = pid=>{
+    const p=players.get(String(pid));
+    if(emails.has(String(pid)))return '이메일 연결 회원입니다. 기존 이메일 로그인을 유지하며 이 화면에서 인증을 변경할 수 없어요.';
+    if(!p || p.group==='게스트')return '간편 인증 대상 회원이 아닙니다. 선수 정보를 확인하세요.';
+    return '';
+  };
+  const person = pid=>{
+    const p=players.get(String(pid));
+    return [p?.name || '이전 회원',p?.gender,p ? (p.group || '일반') : '',String(pid??'').slice(-6)].filter(Boolean).join(' · ');
+  };
+  const links=ctx.links||[];
+  const pending=links.filter(x=>x.status==='pending' && !(Date.parse(x.expires_at)<=now))
+    .sort((a,b)=>Date.parse(a.requested_at)-Date.parse(b.requested_at));
+  const active=links.filter(x=>x.status==='active').sort((a,b)=>Date.parse(a.approved_at)-Date.parse(b.approved_at));
+  const history=[...(ctx.history||[])].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+  const byPlayer=new Map();
+  const waiting=new Map();
+  active.forEach(link=>{
+    const pid=String(link.pid);
+    if(!byPlayer.has(pid))byPlayer.set(pid,[]);
+    byPlayer.get(pid).push(link);
+  });
+  pending.forEach(link=>{
+    const pid=String(link.pid);
+    waiting.set(pid,(waiting.get(pid)||0)+1);
+  });
+  const term=search.trim().toLowerCase();
+  const contains=(pid,...fields)=>[person(pid),pid,...fields].some(v=>String(v??'').toLowerCase().includes(term));
+  const queue=pending.filter(link=>{
+    const pid=String(link.pid);
+    const count=byPlayer.get(pid)?.length||0;
+    if(!contains(pid,link.label,link.id))return false;
+    return filter==='all'||(filter==='first'&&count===0)||(filter==='second'&&count===1)||
+      (filter==='replace'&&count>=2)||(filter==='multi'&&waiting.get(pid)>1);
+  });
+  const memberRows=[...byPlayer].filter(([pid,devices])=>
+    contains(pid,...devices.flatMap(x=>[x.label,x.id])) &&
+    (filter==='all'||(filter==='one'&&devices.length===1)||(filter==='two'&&devices.length>=2)||
+      devices.some(x=>x.method===filter))
+  ).sort(([a],[b])=>person(a).localeCompare(person(b),'ko'));
+  const events=history.filter(item=>(filter==='all'||item.action===filter) &&
+    contains(item.pid,item.label,item.actor,ccApprovalActions[item.action],ccApprovalDate(item.at)));
+  const displays=tab==='pending'?queue.length:tab==='active'?memberRows.length:events.length;
+  const filters = tab==='pending'?{first:'첫 번째 연결',second:'두 번째 연결',replace:'기기 교체 필요',multi:'여러 건 요청'}:
+    tab==='active'?{one:'기기 1대',two:'기기 2대 이상',request:'승인으로 연결',code:'코드로 연결'}:ccApprovalActions;
+  const switchTo=next=>{if(tab===next)return;setFilter('all');setSearch('');setTab(next);setMessage('');};
+  async function decide(action,link,remove=null) {
+    if(!ctx.isAdmin || lockText(link.pid) || inFlight.current)return;
+    const current=links.find(l=>String(l.id)===String(link.id) && String(l.pid)===String(link.pid));
+    if(!current || current.status!==(action==='revoke'?'active':'pending'))return;
+    if(action!=='revoke' && !(Date.parse(current.expires_at)>Date.now())) {
+      setNow(Date.now());setMessage('처리 기한이 지난 요청이에요. 새로 요청해 주세요.');return;
+    }
+    const devices=byPlayer.get(String(link.pid))||[];
+    if(action==='approve' && (devices.length>2 || (devices.length===2 && !devices.some(x=>remove && x.id===remove.id)) ||
+       (devices.length<2 && remove)))return;
+    const prompt=action==='approve'?
+      (remove?'기존 기기 '+ccDeviceSummary(remove)+' 연결을 즉시 해제하고 이 요청을 승인할까요?':null):
+      action==='reject'?'이 요청을 거절할까요? 이미 연결된 기기는 유지돼요.':
+      '선택한 기기만 즉시 해제할까요? 다시 이용하려면 새 인증이 필요해요.';
+    if(prompt && !window.confirm(person(link.pid)+'\n'+ccDeviceSummary(link)+'\n\n'+prompt))return;
+    inFlight.current=true;setBusy(action);setMessage('처리 중입니다.');
+    try {
+      const ok=await ctx.decide(action,link.id,remove?.id??null);
+      setMessage(ok ? person(link.pid)+' · '+(action==='approve'?(remove?'기기를 교체했어요.':'기기 연결을 승인했어요.'):action==='reject'?'요청을 거절했어요.':'선택한 연결을 해제했어요.') :
+        '변경하지 못했어요. 최신 요청과 기기 목록을 다시 확인하세요.');
+    } catch {setMessage('처리 결과를 확인하지 못했어요. 새로고침 후 확인해 주세요.');}
+    finally {inFlight.current=false;setBusy('');setNow(Date.now());}
+  }
+  return <section id="cc-approval-admin" className="cc-box space-y-4 scroll-mt-24" aria-labelledby="cc-approval-heading" aria-busy={!!busy}>
+    <div className="cc-row justify-between">
+      <div><h2 className="cc-title" id="cc-approval-heading">인증 요청 관리</h2>
+        <p className="cc-note">회원 한 명당 브라우저 2개까지 · 한국 시간 기준</p></div>
+      {ctx.refresh && <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>{setNow(Date.now());ctx.refresh();}}>목록 새로고침</button>}
+    </div>
+    <div role="group" aria-label="인증 관리 보기" className="cc-row">
+      {[['pending','승인 대기',pending.length],['active','연결 관리',active.length],['history','인증 이력',history.length]].map(([key,name,n])=>
+        <button key={key} type="button" data-cc-tab={key} className={tab===key?'cc-btn':'cc-btn2'} aria-pressed={tab===key} disabled={!!busy} onClick={()=>switchTo(key)}>{name} <span className="tabular-nums">{n}</span></button>)}
+    </div>
+    <p className="cc-note">{tab==='pending'?'이름과 브라우저 별칭은 요청자가 선택할 수 있어요. 요청 시각과 기존 연결을 살펴보고 중복되거나 낯선 요청은 승인 전에 본인에게 확인하세요.':
+      tab==='active'?'총 '+byPlayer.size+'명 · 연결된 브라우저 '+active.length+'개. 같은 휴대폰에서도 브라우저가 다르면 별도 기기로 계산해요.':
+      '최근 처리부터 보여 드려요. 예비 코드 원문은 이력에 표시하지 않아요.'}</p>
+    <div className="cc-grid">
+      <label>검색<input data-cc-search type="search" className="cc-input" placeholder={tab==='history'?'회원, 기기, 처리자, 날짜':'이름, 선수 번호, 기기 이름'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <label>{tab==='pending'?'요청 구분':tab==='active'?'연결 구분':'처리 구분'}<select data-cc-filter className="cc-input" value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="all">전체</option>
+        {Object.entries(filters).map(([k,label])=><option key={k} value={k}>{label}</option>)}
+      </select></label>
+    </div>
+    <div role="status" aria-live="polite" className="text-sm font-bold">{message}</div>
+    {displays===0 ? <p className="rounded-xl bg-slate-400/10 text-center p-5 text-sm">{term||filter!=='all'?'조건에 맞는 내역이 없어요.':
+      tab==='pending'?'승인을 기다리는 요청이 없어요.':tab==='active'?'연결된 기기가 없어요.':'아직 인증 이력이 없어요.'}</p> :
+      <div className="space-y-3" style={{maxHeight:'72vh',overflowY:'auto'}}>
+        {tab==='pending' && queue.map(link=>{
+          const pid=String(link.pid);
+          const devices=byPlayer.get(pid)||[];
+          return <CCApprovalRequest key={[link.id,link.requested_at,...devices.map(x=>x.id)].join('/')} link={link} person={person(pid)}
+            active={devices} duplicates={waiting.get(pid)} locked={lockText(pid)} busy={busy} now={now} decide={decide}/>;
+        })}
+        {tab==='active' && memberRows.map(([pid,devices])=><article key={pid} data-cc-pid={pid} className="p-4 rounded-2xl border border-slate-400/30 space-y-2">
+          <div className="cc-row justify-between"><strong>{person(pid)}</strong>
+            <span className="text-xs font-bold rounded-full px-2.5 py-1 bg-blue-500/10">{devices.length} / 2대</span></div>
+          {lockText(pid) && <p className="cc-note">{lockText(pid)}</p>}
+          {devices.map((link,i)=><div key={link.id} data-cc-device={link.id} className="cc-row justify-between pt-3 border-t border-slate-400/25">
+            <div className="flex-1">
+              <p className="font-semibold">{i+1}. {ccDeviceSummary(link)}</p>
+              <p className="cc-note">{ccConnectionType(link)} · {ccApprovalDate(link.approved_at)}</p>
+              <p className="cc-note">최근 사용 {ccApprovalDate(link.last_seen)}</p>
+            </div>
+            {!lockText(pid) && <button type="button" data-cc-revoke className="cc-btn2" disabled={!!busy} onClick={()=>decide('revoke',link)}>해제</button>}
+          </div>)}
+        </article>)}
+        {tab==='history' && events.map(item=><article key={item.id} data-cc-history={item.id} className="py-3 border-t border-slate-400/25">
+          <div className="cc-row justify-between"><span className="font-bold">{person(item.pid)}</span>
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-400/15">{ccApprovalActions[item.action]||'기타'}</span></div>
+          {item.label && <p className="text-sm">{item.label}</p>}
+          <p className="cc-note">{ccApprovalDate(item.at)} · 처리자 {item.actor || '시스템'}</p>
+        </article>)}
+      </div>}
+    <p className="cc-note">잘못 승인한 경우 연결 관리에서 해당 브라우저만 해제할 수 있어요.</p>
+  </section>;
+}
+
+function CCEasyAdmin({ctx}) {
+  if (!ctx?.isAdmin) return null;
+  return <CCEasyAdminPanel key={ctx.user?.id || ctx.user?.email || 'admin'} ctx={ctx}/>;
+}
+
+function CCEasyAdminPanel({ctx}) {
+  const [fresh,setFresh] = useState(()=>new Map());
+  const [search,setSearch] = useState('');
+  const [filter,setFilter] = useState('all');
+  const [reveal,setReveal] = useState('');
+  const [busy,setBusy] = useState('');
+  const [feedback,setFeedback] = useState('');
+  const [now,setNow] = useState(Date.now);
+  const inFlight = React.useRef(false);
+  const labels = {all:'전체 회원',ready:'일괄 발급 대상',new:'미발급',pending:'코드 유효',active:'연결 있음',used:'사용 완료',expired:'기간 만료',revoked:'해제됨',email:'이메일 연결',fresh:'방금 발급'};
+  const linked = new Set((ctx.accounts || []).filter(a=>a.player!=null).map(a=>String(a.player)));
+  const passes = new Map((ctx.passes || []).map(p=>[String(p.pid),p]));
+  const clock = iso => iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString('ko-KR',{
+    timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false
+  }) : '—';
+  const members = ctx.players.filter(p=>p.group!=='게스트').map(player=>{
+    const id=String(player.id);
+    const saved=passes.get(id);
+    const entry=fresh.get(id);
+    const newer=entry && (!saved || Number(entry.rev)>Number(saved.rev));
+    const rev=Number((newer ? entry : saved)?.rev || 0);
+    const deadline=(newer ? entry : saved)?.expires_at;
+    let status=newer ? 'pending' : (saved?.status || 'new');
+    if(status==='pending' && Date.parse(deadline)<=now) status='expired';
+    const live=ctx.links.filter(l=>String(l.pid)===id && l.status==='active').length;
+    const waiting=ctx.links.some(l=>String(l.pid)===id && l.status==='pending');
+    if(live && status!=='pending')status='active';
+    if(linked.has(id)) status='email';
+    const code=status==='pending' && entry && Number(entry.rev)===rev ? entry.code : '';
+    const direct=live<2&&status!=='pending'&&status!=='email';
+    const ready=direct && !live && !waiting;
+    return {player,id,status,ready,direct,live,waiting,code,rev,deadline,used:saved?.used_at};
+  }).sort((a,b)=>a.player.name.localeCompare(b.player.name,'ko'));
+  const available=members.filter(x=>x.ready);
+  const issued=members.filter(x=>x.code);
+  const matches=(x,type)=>type==='all'||type===x.status||(type==='ready'&&x.ready)||(type==='fresh'&&!!x.code);
+  const visible=members.filter(x=>matches(x,filter) &&
+    [x.player.name,x.id,x.player.gender,x.player.group || '일반'].some(v=>String(v||'').toLowerCase().includes(search.trim().toLowerCase())));
+  const warning=issued.length>0 || !!busy;
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setNow(Date.now()),15000);
+    const clear=()=>{setFresh(new Map());setReveal('');setFeedback('');};
+    const hide=()=>{if(document.hidden)setReveal('');};
+    document.addEventListener('visibilitychange',hide);
+    window.addEventListener('pagehide',clear);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',clear);};
+  },[]);
+  useEffect(()=>{
+    if(!warning) return;
+    const warn=e=>{e.preventDefault();e.returnValue='';};
+    const protect=e=>{
+      const btn=e.target.closest?.('nav button, header button, [data-cc-jump]');
+      if(!btn || btn.closest('#cc-easy-admin') || btn.textContent.trim()==='운영실')return;
+      if(btn.closest('header') && !btn.textContent.includes('총총 FC'))return;
+      if(!window.confirm('이 화면을 떠나면 발급한 코드 원문은 사라져요. 전달하거나 엑셀로 저장하셨나요?')){
+        e.preventDefault();e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload',warn);document.addEventListener('click',protect,true);
+    return ()=>{window.removeEventListener('beforeunload',warn);document.removeEventListener('click',protect,true);};
+  },[warning]);
+  useEffect(()=>{
+    if(fresh.size===issued.length)return;
+    const current = new Set(issued.map(x=>x.id));
+    setFresh(prev=>new Map([...prev].filter(([id])=>current.has(id))));
+  },[fresh,issued]);
+  const who=x=>x.player.name+' · '+x.player.gender+' · '+(x.player.group || '일반')+' · '+x.id.slice(-6);
+  const privateText=x=>[
+    '[총총 FC] '+x.player.name+'님 전용 간편 인증 코드',
+    x.code,
+    '사용 기한 '+clock(x.deadline)+' (한국 시간)',
+    '명단에서 '+who(x)+' 선수를 골라 주세요.',
+    '평소에 투표 링크를 여는 브라우저에서 아래 주소에 접속하세요.',
+    window.location.origin+window.location.pathname,
+    '간편 인증 → 코드 입력에서 이름과 코드를 입력해 주세요. 이 브라우저가 연결됩니다.',
+    '본인만 사용해 주세요. 다른 사람에게 전달하거나 단체방에 올리지 마세요.'
+  ].join('\n');
+  async function issue(action,x) {
+    if(inFlight.current || !ctx.isAdmin || x?.status==='email')return;
+    if(action==='issue' && (x?.live||x?.waiting) && !window.confirm(who(x)+'\n이 선수에게 기존 연결이나 요청이 있어요. 별도로 예비 코드를 발급할까요?'))return;
+    if(action==='batch' && !window.confirm('검색과 필터에 관계없이 일괄 발급 대상 회원 전체('+available.length+'명)에게 코드를 발급할까요?\n게스트, 이메일 연결 회원, 승인 대기 중이거나 이미 브라우저 또는 유효한 코드가 있는 회원은 건너뜁니다. 자동으로 전송되지 않습니다.'))return;
+    if(action==='reissue' && !window.confirm(who(x)+'\n이전 예비 코드만 무효가 되고 연결된 브라우저는 그대로 유지돼요. 재발급할까요?'))return;
+    if(action==='revoke' && !window.confirm(who(x)+'\n저장된 브라우저는 유지하고 이 예비 코드만 폐기할까요?'))return;
+    inFlight.current=true;
+    setBusy(action==='batch'?'batch':x.id);setFeedback('처리 중입니다.');
+    try {
+      const result = action==='batch' ? await ctx.issue('batch') : await ctx.issue(action,x.id,x.rev);
+      if (!Array.isArray(result)) {setFeedback('처리하지 못했어요. 최신 상태를 확인한 뒤 다시 시도해 주세요.');return;}
+      if(action==='revoke') {
+        setFresh(old=>{const next=new Map(old);next.delete(x.id);return next;});
+        setReveal('');setFilter('all');setFeedback(x.player.name+' 선수의 예비 코드를 폐기했어요.');return;
+      }
+      const valid=result.filter(r=>r && r.pid!=null && typeof r.code==='string' && r.code && r.rev!=null);
+      if(!valid.length){setFeedback('이번에 새로 발급된 코드가 없어요. 회원 상태를 확인하세요.');return;}
+      setFresh(old=>{
+        const next=new Map(old);
+        valid.forEach(r=>next.set(String(r.pid),{code:r.code,expires_at:r.expires_at,rev:r.rev}));
+        return next;
+      });
+      setNow(Date.now());
+      setReveal(action!=='batch' && valid.length===1 ? String(valid[0].pid) : '');
+      if(action==='batch'){setSearch('');setFilter('fresh');}
+      else if(!['all','fresh','pending'].includes(filter))setFilter('all');
+      setFeedback(valid.length+'명에게 새 코드를 발급했어요. 선수별로 확인해 개인 메시지로 전달하세요.');
+    } catch {setFeedback('요청 결과를 확인할 수 없어요. 다시 발급하기 전에 회원 상태를 확인하세요.');}
+    finally {inFlight.current=false;setBusy('');}
+  }
+  async function copy(x,message) {
+    if(!ctx.isAdmin || !x.code || Date.parse(x.deadline)<=Date.now()) {setNow(Date.now());return;}
+    try {
+      await navigator.clipboard.writeText(message?privateText(x):x.code);
+      setFeedback(x.player.name+' 선수의 '+(message?'개인 안내문':'코드')+'을 복사했어요. 개인 채팅방에서 수신자를 확인해 주세요.');
+    } catch {
+      setReveal(x.id);setFeedback('복사 권한을 확인하거나 아래 안내문을 길게 눌러 직접 복사해 주세요.');
+    }
+  }
+  function exportCodes(){
+    if(!ctx.isAdmin || busy)return;
+    const XLSX=window.XLSX;
+    if(!XLSX?.utils || !XLSX.writeFile){setFeedback('엑셀 기능을 불러올 수 없어요. 네트워크를 확인하고 다시 눌러 주세요.');return;}
+    const rows=issued.filter(x=>Date.parse(x.deadline)>Date.now());
+    if(!rows.length){setNow(Date.now());return;}
+    if(!window.confirm('현재 화면에서 발급한 유효 코드 '+rows.length+'개를 엑셀로 저장할까요?\n검색·필터와 관계없이 모두 포함됩니다. 파일은 운영진만 보관하고 개인별로 전달한 뒤 삭제하세요.'))return;
+    try {
+      const sheet=XLSX.utils.aoa_to_sheet([
+        ['이름','성별','회원 구분','선수 식별번호','일회용 인증 코드','사용 기한 (한국 시간)'],
+        ...rows.map(x=>[String(x.player.name),String(x.player.gender || ''),String(x.player.group || '일반'),x.id,String(x.code),clock(x.deadline)])
+      ]);
+      sheet['!cols']=[16,10,12,39,23,31].map(wch=>({wch}));
+      sheet['!autofilter']={ref:sheet['!ref']};
+      const wb=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb,sheet,'개인 전달용');
+      const stamp=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+      XLSX.writeFile(wb,'총총FC_간편인증_'+stamp+'.xlsx');
+      setFeedback('엑셀 저장을 요청했어요. 개인별 전달을 마치면 파일을 삭제해 주세요.');
+    } catch {setFeedback('엑셀을 저장하지 못했어요. 화면을 닫지 말고 개인 안내문 복사를 이용해 주세요.');}
+  }
+  function discard(){
+    if(!window.confirm('화면에서 모든 코드를 지우면 다시 확인할 수 없어요. 이미 발급한 코드는 계속 유효합니다. 원문을 지울까요?'))return;
+    setFresh(new Map());setReveal('');if(filter==='fresh')setFilter('all');setFeedback('코드 원문을 화면에서 지웠어요.');
+  }
+  return <section id="cc-easy-admin" className="cc-box space-y-4 scroll-mt-24" aria-labelledby="cc-easy-heading" aria-busy={!!busy}>
+    <div className="cc-row justify-between">
+      <div><h2 id="cc-easy-heading" className="cc-title">예비 코드 관리</h2>
+        <p className="cc-note">승인이 어려울 때만 사용하세요. 12자리 코드 · 7일 이내 1회 사용</p>
+      </div>
+      <button type="button" className="cc-btn" disabled={!!busy || !available.length} onClick={()=>issue('batch')}>{busy==='batch'?'발급 중…':'일괄 발급 ('+available.length+'명)'}</button>
+    </div>
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      {['ready','pending','active','email'].map(k=><button type="button" key={k} onClick={()=>{setFilter(filter===k?'all':k);setSearch('');setReveal('');}} aria-pressed={filter===k}
+        className={'text-left p-3 rounded-2xl border '+(filter===k?'bg-blue-500/15 border-blue-500':'border-slate-400/25 hover:bg-blue-500/5')}>
+        <span className="cc-note">{labels[k]}</span>
+        <strong className="block font-black text-xl tabular-nums">{members.filter(x=>matches(x,k)).length}명</strong>
+      </button>)}
+    </div>
+    <p className="cc-note">일괄 발급은 유효한 예비 코드, 승인 요청, 브라우저 또는 이메일 연결이 모두 없는 회원에게만 적용돼요. 두 번째 브라우저는 개별 발급할 수 있어요. 2개가 연결되면 남은 예비 코드는 폐기됩니다.</p>
+    {issued.length>0 && <section className="rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4 space-y-2">
+      <strong>이번 화면에서 발급한 유효 코드 {issued.length}개</strong>
+      <p className="text-sm">메뉴를 떠나거나 새로고침하면 원문을 다시 볼 수 없어요. 필요한 코드를 먼저 전달하거나 저장해 주세요. 전체 명단을 단체방에 공유하지 마세요.</p>
+      <div className="cc-row">
+        <button type="button" className="cc-btn" onClick={exportCodes} disabled={!!busy}>엑셀 다운로드 ({issued.length}명)</button>
+        <button type="button" className="cc-btn2" onClick={()=>{setFilter('fresh');setSearch('');setReveal('');}}>발급한 회원만</button>
+        <button type="button" className="cc-btn2" disabled={!!busy} onClick={discard}>코드 원문 지우기</button>
+      </div>
+    </section>}
+    <p role="status" aria-live="polite" className="text-sm font-semibold">{feedback}</p>
+    <div className="cc-grid">
+      <label>회원 검색<input type="search" className="cc-input" placeholder="이름, 성별, 회원 구분, 선수 번호" value={search} onChange={e=>{setSearch(e.target.value);setReveal('');}}/></label>
+      <label>인증 상태<select className="cc-input" value={filter} onChange={e=>{setFilter(e.target.value);setReveal('');}}>
+        {Object.entries(labels).map(([k,label])=><option key={k} value={k}>{label}</option>)}
+      </select></label>
+    </div>
+    <p className="cc-note">검색 결과 {visible.length}명 / 전체 {members.length}명 · 한국 시간 기준</p>
+    <div style={{maxHeight:'66vh',overflowY:'auto'}}>
+      {!visible.length && <p className="py-4 text-center">조건에 맞는 회원이 없습니다.</p>}
+      {visible.map(x=><article key={x.id} className="py-3 border-t border-slate-400/25 space-y-2" aria-label={who(x)}>
+        <div className="cc-row justify-between">
+          <div>
+            <div className="cc-row"><strong className="text-base">{x.player.name}</strong>
+              <span className={'text-xs px-2 py-1 rounded-full font-bold '+(x.status==='active'?'bg-emerald-500/15':x.status==='pending'?'bg-amber-500/15':'bg-slate-400/15')}>{labels[x.status]}</span></div>
+            <div className="cc-note">{x.player.gender} · {x.player.group || '일반'} · {x.id.slice(-6)}</div>
+            {x.status==='pending' && <p className="cc-note">{clock(x.deadline)}까지{!x.code?' · 원문 확인 불가':''}</p>}
+            {x.status!=='email'&&<p className="cc-note">연결 {x.live}/2 {x.waiting?' · 승인 대기 중':''}</p>}
+          </div>
+          <div className="cc-row">
+            {x.code && <button type="button" className="cc-btn" disabled={!!busy} aria-expanded={reveal===x.id} onClick={()=>setReveal(reveal===x.id?'':x.id)}>{reveal===x.id?'코드 숨기기':'코드 보기'}</button>}
+            {x.direct && <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>issue('issue',x)}>발급</button>}
+            {x.status==='pending' && <>
+              <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>issue('reissue',x)}>재발급</button>
+              <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>issue('revoke',x)}>코드 폐기</button>
+            </>}
+          </div>
+        </div>
+        {x.code && reveal===x.id && <div className="rounded-xl p-3 bg-blue-500/10 space-y-3">
+          <div className="cc-row">
+            <code className="text-base font-bold tracking-wider select-all">{x.code}</code>
+            <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>copy(x,false)}>코드 복사</button>
+            <button type="button" className="cc-btn" disabled={!!busy} onClick={()=>copy(x,true)}>개인 안내문 복사</button>
+          </div>
+          <details><summary className="font-semibold text-sm">개인 안내문 확인</summary>
+            <textarea readOnly spellCheck={false} aria-label="개인 안내문" className="cc-input mt-2" rows={8} value={privateText(x)} onFocus={e=>e.currentTarget.select()}/>
+          </details>
+        </div>}
+      </article>)}
+    </div>
+  </section>;
+}
+
+// 총총 운영실. 문서별 공개 범위와 변경 권한은 Supabase 정책에서도 검사한다.
+const clubUid = () => globalThis.crypto.randomUUID();
+const clubWon = n => Number(n || 0).toLocaleString('ko-KR') + '원';
+const clubValid = (n, min = 0) => String(n ?? '').trim() !== '' && Number.isSafeInteger(Number(n)) && Number(n) >= min && Number(n) <= 9999999999;
+const clubBooked = r => ['booked', 'present', 'late'].includes(r.cc_status || 'booked');
+const clubId = p => String(p?.id ?? '');
+const clubDay = d => new Date(d + 'T12:00:00').toLocaleDateString('ko-KR', {year:'numeric', month:'short', day:'numeric', weekday:'short'});
+const clubOrdered = rows => [...rows].sort((a,b) => (b.body.created || '').localeCompare(a.body.created || ''));
+const clubDelete = (ctx, kind, key, label) => window.confirm(label + ' 항목을 삭제할까요?') && ctx.del(kind, key);
+const clubNewId = () => ({ key: clubUid(), created: new Date().toISOString() });
+const ClubField = ({label, children}) => <label className="flex flex-col min-w-0 gap-1.5 text-xs font-semibold">
+  <span>{label}</span>{React.isValidElement(children) ? React.cloneElement(children, {"aria-label":label}) : children}
+</label>;
+const ClubMetric = ({label, value, tone = ''}) => <div className="min-w-0 bg-slate-400/10 rounded-2xl p-3">
+  <p className="text-xs opacity-75">{label}</p><strong className={'block mt-1 break-words tabular-nums text-base sm:text-lg ' + tone}>{value}</strong>
+</div>;
+const ClubAction = ({onClick, children, disabled, className = 'cc-btn', ...rest}) => {
+  const [saving, setSaving] = useState(false);
+  return <button type="button" className={className + ' disabled:opacity-50'} disabled={disabled || saving} {...rest}
+    onClick={async () => {
+      setSaving(true);
+      try { await onClick(); }
+      catch (err) { console.warn('운영실 처리 오류', err); alert('요청을 처리하지 못했습니다. 연결과 권한을 확인한 뒤 다시 시도해 주세요.'); }
+      finally { setSaving(false); }
+    }}>{saving ? '처리 중…' : children}</button>;
+};
+const ClubNewPoll = ({ctx}) => {
+  const emptySlot = () => ({date:'',start:'20:00',end:'22:00'});
+  const [slots, setSlots] = useState(() => [emptySlot(),emptySlot()]);
+  const [title, setTitle] = useState('');
+  const [deadline, setDeadline] = useState('');
+  const save = async () => {
+    if (!title.trim()) return alert('조사 제목을 입력해 주세요.');
+    const options = slots.map(s => ({...s, id: s.date+'T'+s.start+'-'+s.end}));
+    if (options.some(s => !s.date || !s.start || !s.end || s.start >= s.end || new Date(s.date+'T'+s.start+':00+09:00').getTime() <= Date.now()))
+      return alert('각 후보의 날짜와 시간을 확인해 주세요. 시작은 현재 이후, 종료는 같은 날 시작 시간 이후로 지정해 주세요.');
+    if (new Set(options.map(s => s.id)).size !== options.length) return alert('같은 시간대가 중복되어 있어요.');
+    if (deadline && (new Date(deadline+':00+09:00').getTime() <= Date.now() || options.some(s => deadline >= s.date+'T'+s.start)))
+      return alert('마감은 지금부터 가장 이른 경기 후보 시작 전까지로 설정해 주세요.');
+    const {key, created} = clubNewId();
+    if (await ctx.put('survey', key, {title:title.trim(), created, deadline, slots:options, closed:false})) {
+      setTitle(''); setDeadline(''); setSlots([emptySlot(),emptySlot()]);
+    }
+  };
+  return <details className="cc-box">
+    <summary className="cursor-pointer font-bold">＋ 날짜와 시간을 제안해 사전 조사 열기</summary>
+    <div className="mt-4 space-y-3">
+      <div className="cc-grid">
+        <ClubField label="조사 제목"><input className="cc-input" maxLength={70} value={title} onChange={e=>setTitle(e.target.value)} placeholder="예) 1월 친선전 가능 시간" /></ClubField>
+        <ClubField label="마감 일시 (한국 시간, 선택)"><input type="datetime-local" className="cc-input" value={deadline} onChange={e=>setDeadline(e.target.value)} /></ClubField>
+      </div>
+      {slots.map((s,i) => <div key={i} className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end bg-slate-400/10 p-3 rounded-2xl">
+        {['date','start','end'].map((k,j) => <div key={k} className={j === 0 ? 'col-span-2' : ''}>
+          <ClubField label={['후보 '+(i+1),'시작','종료'][j]}>
+            <input className="cc-input" type={j === 0 ? 'date' : 'time'} value={s[k]} onChange={e=>setSlots(slots.map((v,a)=>i===a?{...v,[k]:e.target.value}:v))} />
+          </ClubField></div>)}
+        <button type="button" className="cc-btn2" disabled={slots.length<=2} onClick={()=>setSlots(slots.filter((_,j)=>j!==i))}>후보 삭제</button>
+      </div>)}
+      <div className="cc-row">
+        <button type="button" className="cc-btn2" disabled={slots.length>=20} onClick={()=>setSlots([...slots,emptySlot()])}>＋ 후보 추가</button>
+        <ClubAction onClick={save}>사전 조사 시작</ClubAction>
+      </div>
+    </div>
+  </details>;
+};
+const clubPollRank = (slots,votes,players) => {
+  const byId = new Map(players.map(p=>[clubId(p),p]));
+  return slots.map(s=>{
+    const names = votes.filter(v=>Array.isArray(v.body.choices) && v.body.choices.includes(s.id))
+      .map(v=>byId.get(v.key.split(':').pop())).filter(Boolean);
+    const male = names.filter(p=>p.gender==='남성').length, female = names.filter(p=>p.gender==='여성').length;
+    return {...s,male,female,total:names.length, names:names.map(p=>p.name)};
+  }).sort((a,b)=>b.total-a.total || Math.min(b.male,b.female)-Math.min(a.male,a.female) || a.id.localeCompare(b.id));
+};
+const ClubPoll = ({ctx, item:{key:id,body:poll}}) => {
+  const uid = clubId(ctx.me);
+  const key = id + ':' + uid;
+  const votes = ctx.list('response').filter(v=>v.key.startsWith(id+':') && ctx.players.some(p=>clubId(p)===v.key.slice(id.length+1)));
+  const mine = votes.find(v=>v.key===key)?.body;
+  const [draft, setDraft] = useState(null);
+  const choices = draft ?? (Array.isArray(mine?.choices) ? mine.choices : []);
+  const [now, setNow] = useState(Date.now);
+  useEffect(()=>{const interval=setInterval(()=>setNow(Date.now()),15000); return ()=>clearInterval(interval);},[]);
+  const expires = poll.deadline ? new Date(poll.deadline+':00+09:00').getTime() : Infinity;
+  const closed = poll.closed || now >= expires;
+  const ranked = clubPollRank(poll.slots,votes,ctx.players);
+  const best = ranked.find(s=>s.total>0 && new Date(s.date+'T'+s.start+':00+09:00').getTime()>now);
+  const submit = async () => {
+    if (!uid || poll.closed || Date.now() >= expires) return alert('응답을 저장할 수 없습니다. 조사 마감과 본인 인증을 확인하세요.');
+    if (!choices.length && !window.confirm('모든 후보 일시에 참석이 어렵다고 응답할까요?')) return;
+    if (await ctx.put('response',key,{choices})) setDraft(null);
+  };
+  return <article className="cc-box space-y-3">
+    <div className="flex flex-wrap justify-between items-center gap-2">
+      <h3 className="cc-title break-all">{poll.title}</h3>
+      <span className="rounded-full bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-500">{closed?'마감':'진행 중'} · {votes.length}명 응답</span>
+    </div>
+    {poll.deadline && <p className="cc-note">{poll.deadline.replace('T',' ')} 마감 · 한국 시간</p>}
+    {best && <p className="rounded-xl p-3 bg-emerald-500/10 text-sm font-bold">추천 일정　{clubDay(best.date)} {best.start}–{best.end} · {best.total}명</p>}
+    {poll.slots.map(slot=>{
+      const s=ranked.find(v=>v.id===slot.id);
+      const scheduled=ctx.schedules.find(v=>v.date===s.date);
+      const past=new Date(s.date+'T'+s.start+':00+09:00').getTime()<=now;
+      return <div key={s.id} className="rounded-2xl p-3 bg-slate-400/10 space-y-2">
+        <label className="flex gap-3 items-center flex-wrap">
+          <input type="checkbox" className="h-5 w-5 accent-blue-600" disabled={!uid || closed || past} checked={choices.includes(s.id)}
+            onChange={e=>setDraft(e.target.checked ? [...choices,s.id] : choices.filter(id=>id!==s.id))}/>
+          <span className="font-semibold flex-1 text-sm min-w-[145px]">{clubDay(s.date)}　{s.start}–{s.end}</span>
+          <span className="text-xs">{s.total}명 · 남 {s.male} / 여 {s.female}</span>
+        </label>
+        <div className="h-1.5 bg-slate-400/20 rounded-full overflow-hidden">
+          <div className="h-full bg-blue-500 rounded-full" style={{width:(100*s.total / Math.max(1,votes.length))+'%'}}/>
+        </div>
+        {ctx.isAdmin && <div className="cc-row">
+          <span className="cc-note flex-1 break-all">{s.names.join(', ') || '아직 응답이 없어요.'}</span>
+          {scheduled ? <span className="cc-note">{String(scheduled.start_time).slice(0,5)===s.start?'등록된 경기':'같은 날짜에 경기 있음'}</span> : !past && <button type="button" className="cc-btn2" onClick={()=>ctx.openSchedule(s.date,s.start,s.end)}>이 시간으로 경기 등록</button>}
+        </div>}
+      </div>;
+    })}
+    {!closed && (uid ? <div className="cc-row">
+      <ClubAction onClick={submit}>{choices.length ? (mine?'응답 수정':'가능한 시간 저장'):'모두 불참으로 응답'}</ClubAction>
+      {mine && <ClubAction className="cc-btn2" onClick={async ()=>{if(await ctx.del('response',key)) setDraft(null);}}>응답 취소</ClubAction>}
+      <span className="cc-note">{draft ? '저장 전' : mine ? '저장됨' : '복수 선택 가능'}</span>
+    </div> : <p className="cc-note">선수 본인 인증 후 응답할 수 있어요.</p>)}
+    {ctx.isAdmin && <div className="cc-row">
+      <ClubAction className="cc-btn2" onClick={()=>ctx.put('survey',id,{...poll,closed:!closed,deadline:closed && Date.now()>=expires ? '' : poll.deadline})}>{closed?'다시 열기':'마감하기'}</ClubAction>
+      <span className="cc-note">일정 저장 후 실제 참석 투표는 별도로 진행해요.</span>
+    </div>}
+  </article>;
+};
+const ClubSurveys = ({ctx}) => {
+  const surveys=clubOrdered(ctx.list('survey')).filter(s=>Array.isArray(s.body.slots));
+  return <>
+    <div className="cc-box"><h2 className="cc-title">다음 경기, 언제가 좋을까요?</h2>
+      <p className="cc-note">가능한 시간을 모두 선택하세요. 가장 많은 선수가 참석할 수 있는 시간을 추천해요. 동률이면 혼성 구성이 더 균형 잡힌 시간, 이후에는 이른 일정을 우선해요. 응답은 공개로 저장됩니다.</p></div>
+    {ctx.isAdmin && <ClubNewPoll ctx={ctx}/>}
+    {surveys.length===0 && <div className="cc-box cc-note">등록된 사전 조사가 없어요.</div>}
+    {surveys.map(s=><ClubPoll key={s.key+':'+clubId(ctx.me)} ctx={ctx} item={s}/>)}
+  </>;
+};
+
+const clubCostDefaults = {fee:10000,guest:10000,late:0,field:0,drink:0,extra:0,memo:''};
+const clubCostLabels = {fee:'일반 참가비',guest:'게스트 참가비',late:'지각비',field:'대관료',drink:'음료비',extra:'기타 지출'};
+const clubBook = ctx => {
+  const people = new Map(ctx.players.map(p=>[clubId(p),p]));
+  const costs = new Map(ctx.list('cost').map(v=>[v.key,v.body]));
+  const charges = [], rows = [];
+  const add = (date,category,memo,due,income,expense,entry=null) => rows.push({date,category,memo,due,income,expense,entry});
+  for (const r of ctx.records) {
+    if (!clubBooked(r) && !(r.cc_status==='absent' && r.is_paid)) continue;
+    const p=people.get(String(r.player_id));
+    if (!p) continue;
+    const c={...clubCostDefaults,...costs.get(r.date)};
+    const group=r.cc_group||p.group;
+    const fee=Number(group==='스타즈'?0:group==='게스트'?c.guest:c.fee);
+    const late=(r.is_late || r.cc_status==='late') ? Number(c.late) : 0;
+    const due=fee+late, paid=r.is_paid===true, income=paid?due:0;
+    charges.push({p,date:r.date,due,paid,income,late});
+    if(fee) add(r.date,'참가비',p.name,fee,paid?fee:0,0);
+    if(late) add(r.date,'지각비',p.name,late,paid?late:0,0);
+  }
+  for (const [date,c] of costs) {
+    for(const k of ['field','drink','extra']) if(Number(c[k])>0) add(date,clubCostLabels[k],c.memo||'',0,0,Number(c[k]));
+  }
+  for (const entry of ctx.list('ledger')) {
+    const b=entry.body;
+    if (!b.date || !clubValid(b.amount,1)) continue;
+    const value=Number(b.amount);
+    add(b.date,b.category,[b.member,b.memo].filter(Boolean).join(' · '),0,b.expense?0:value,b.expense?value:0,entry);
+  }
+  return {charges,rows:rows.sort((a,b)=>b.date.localeCompare(a.date))};
+};
+const clubTotals = (rows,prefix) => {
+  let due=0,received=0,income=0,expense=0,carry=0;
+  for(const r of rows){
+    if (r.date.startsWith(prefix)) {
+      due+=r.due;
+      if (r.due) received+=r.income;
+      income+=r.income; expense+=r.expense;
+    } else if (r.date<prefix) carry+=r.income-r.expense;
+  }
+  return {due,received,income,expense,unpaid:due-received,net:income-expense,carry,balance:carry+income-expense};
+};
+const clubExport = (rows,year) => {
+  const x=window.XLSX;
+  if (!x) return alert('엑셀 모듈을 불러오지 못했어요. 네트워크를 확인해 주세요.');
+  const wb=x.utils.book_new();
+  const append=(name,data,widths)=>{
+    const sheet=x.utils.aoa_to_sheet(data);
+    sheet['!cols']=widths.map(wch=>({wch}));
+    sheet['!autofilter']={ref:sheet['!ref']};
+    x.utils.book_append_sheet(wb,sheet,name);
+  };
+  const summary=[['기간','기초 잔액','참가·지각비 청구','참가·지각비 수납','미수금','총수입','지출','순증감','기말 잔액']];
+  for(let m=1;m<=13;m++){
+    const month=m===13?year:year+'-'+String(m).padStart(2,'0');
+    const t=clubTotals(rows,month);
+    summary.push([month,t.carry,t.due,t.received,t.unpaid,t.income,t.expense,t.net,t.balance]);
+  }
+  append('월별 결산',summary,[14,16,21,21,15,16,16,16,17]);
+  append('수입 지출 상세',[['기준일','항목','회원·적요','청구','수입','지출','미수금','증빙 첨부'],...rows.filter(r=>r.date.startsWith(year)).map(r=>[
+    r.date,r.category,r.memo,r.due,r.income,r.expense,r.due?r.due-r.income:0,r.entry?.body.receipt?'있음':''
+  ])],[15,19,42,15,15,15,15,14]);
+  x.writeFile(wb,'총총FC_회계_'+year+'.xlsx');
+};
+const ClubCostEditor = ({ctx,date,cost}) => {
+  const [draft,setDraft]=useState({...clubCostDefaults,...cost});
+  const save=async ()=>{
+    if(Object.keys(clubCostLabels).some(k=>!clubValid(draft[k]))) return alert('금액은 0원 이상 정수로 입력하세요.');
+    const body={...draft};
+    for(const k of Object.keys(clubCostLabels)) body[k]=Number(draft[k]);
+    if(await ctx.put('cost',date,body)) alert('경기별 단가와 지출을 저장했습니다.');
+  };
+  return <details className="my-2">
+    <summary className="font-medium cursor-pointer text-sm">이 경기 단가와 대관료 등 지출 설정</summary>
+    <div className="cc-grid mt-2">
+      {Object.entries(clubCostLabels).map(([k,label])=><ClubField key={k} label={label+' (원)'}>
+        <input type="number" className="cc-input" min={0} value={draft[k]} onChange={e=>setDraft({...draft,[k]:e.target.value})}/>
+      </ClubField>)}
+      <ClubField label="지출 메모"><input className="cc-input" maxLength={120} value={draft.memo || ''} onChange={e=>setDraft({...draft,memo:e.target.value})}/></ClubField>
+    </div>
+    <p className="cc-note my-2">변경한 단가는 입금 완료자에게도 적용돼요. 같은 지출을 장부에 다시 입력하지 마세요.</p>
+    <ClubAction onClick={save}>이 경기 설정 저장</ClubAction>
+  </details>;
+};
+const clubStorage = ()=>supabase.storage.from('cc-receipts');
+const clubReceipt = async path=>{
+  const {data,error}=await clubStorage().download(path);
+  if(error || !data) return alert('증빙을 불러오지 못했습니다. 회계 권한을 확인하세요.');
+  const href=URL.createObjectURL(data);
+  const a=document.createElement('a');
+  a.href=href; a.download='총총FC_증빙_'+path.split('/').pop(); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(href),30000);
+};
+const clubRemoveReceipt = async path=>{
+  if (!path) return;
+  try {
+    const {error}=await clubStorage().remove([path]);
+    if(error) throw error;
+  } catch { alert('증빙 파일 삭제에 실패했습니다. 관리자에게 확인을 요청하세요.\n'+path); }
+};
+const ClubLedgerEntry = ({ctx,date,entry,finish})=>{
+  const [b,setB]=useState(entry?.body || {date,expense:false,category:'회비',amount:'',memo:'',member:'',receipt:''});
+  const [file,setFile]=useState(null);
+  const editor=React.useRef(null);
+  useEffect(()=>{editor.current?.scrollIntoView?.({block:'center',behavior:'smooth'});},[]);
+  const options=b.expense?['대관료','음료비','용품비','행사비','환불','기타 지출']:['회비','찬조금','이월금','기타 수입'];
+  const save=async()=>{
+    if(!b.date || !clubValid(b.amount,1)) return alert('기준일과 1원 이상 정수 금액을 입력해 주세요.');
+    if(b.category==='회비' && !b.member && !b.memo?.trim()) return alert('납부 회원을 선택하거나 메모에 납부 내역을 남겨주세요.');
+    let path='';
+    if(file){
+      const ext={'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf','image/webp':'webp'}[file.type];
+      if(!ext || file.size > 5*1024*1024) return alert('5MB 이하 JPG, PNG, WebP, PDF만 등록할 수 있어요.');
+      path=b.date.slice(0,7)+'/'+clubUid()+'.'+ext;
+      const {error}=await clubStorage().upload(path,file,{contentType:file.type,upsert:false});
+      if(error) return alert('증빙 업로드 실패. 장부는 저장되지 않았어요. 저장소와 권한을 확인해 주세요.');
+    }
+    const receipt=path || b.receipt || '';
+    const old=entry?.body.receipt;
+    const ok=await ctx.put('ledger',entry?.key || clubUid(),{...b,amount:Number(b.amount),receipt});
+    if(!ok){await clubRemoveReceipt(path); return;}
+    if(old && old!==receipt) await clubRemoveReceipt(old);
+    finish(b.date);
+  };
+  return <div ref={editor} className="cc-box space-y-3">
+    <h3 className="cc-title">{entry?'내역 수정':'별도 수입·지출 등록'}</h3>
+    <p className="cc-note">회비와 찬조금 등 입금이 확인된 금액, 실제 지출만 기록하세요. 기존 잔액은 최초 1회 이월금으로 입력해요.</p>
+    <div className="cc-grid">
+      <ClubField label="기준일"><input type="date" className="cc-input" value={b.date} onChange={e=>setB({...b,date:e.target.value})}/></ClubField>
+      <ClubField label="구분"><select className="cc-input" value={b.expense?'out':'in'} onChange={e=>setB({...b,expense:e.target.value==='out',category:e.target.value==='out'?'용품비':'회비',member:''})}><option value="in">수입</option><option value="out">지출</option></select></ClubField>
+      <ClubField label="항목"><select className="cc-input" value={b.category} onChange={e=>setB({...b,category:e.target.value,member:''})}>{options.map(o=><option key={o}>{o}</option>)}</select></ClubField>
+      <ClubField label="금액 (원)"><input type="number" className="cc-input" min={1} value={b.amount} onChange={e=>setB({...b,amount:e.target.value})}/></ClubField>
+      {b.category==='회비' && <ClubField label="회비 납부 회원"><select className="cc-input" value={b.member} onChange={e=>setB({...b,member:e.target.value})}>
+        <option value="">메모로 입력</option>{ctx.players.filter(p=>p.group!=='게스트').map(p=><option key={p.id} value={p.name}>{p.name} · {p.stars_type||p.group||'일반'}</option>)}</select></ClubField>}
+      <ClubField label="메모"><input className="cc-input" value={b.memo} maxLength={200} onChange={e=>setB({...b,memo:e.target.value})} placeholder="거래처 또는 납부 기간 등"/></ClubField>
+      <ClubField label="영수증 · 5MB까지 (회계 권한 필요)"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="cc-input" onChange={e=>setFile(e.target.files?.[0] || null)}/></ClubField>
+    </div>
+    {b.receipt && <label className="text-xs"><input type="checkbox" onChange={()=>setB({...b,receipt:''})}/> 저장할 때 기존 첨부 삭제 (새 파일 선택 시 교체)</label>}
+    <div className="cc-row">
+      <ClubAction onClick={save}>장부 저장</ClubAction>
+      <button type="button" className="cc-btn2" onClick={()=>finish(null)}>취소</button>
+      {entry && <ClubAction className="cc-btn2" onClick={async()=>{if(await clubDelete(ctx,'ledger',entry.key,'이 거래와 첨부한 증빙')){await clubRemoveReceipt(entry.body.receipt); finish(null);}}}>거래 삭제</ClubAction>}
+    </div>
+  </div>;
+};
+const ClubFinance = ({ctx})=>{
+  const [date,setDate]=useState(ctx.selectedDate || getTodayDateString());
+  const [annual,setAnnual]=useState(false);
+  const [edit,setEdit]=useState(null);
+  const [filter,setFilter]=useState('전체');
+  const [showUnpaid,setShowUnpaid]=useState(false);
+  const [query,setQuery]=useState('');
+  const year=date.slice(0,4), month=date.slice(0,7), prefix=annual?year:month;
+  const {rows,charges}=clubBook(ctx);
+  const periodRows=rows.filter(r=>r.date.startsWith(prefix));
+  const selectedRows=periodRows.filter(r=>(filter==='전체' || filter===r.category) && (!query.trim() || [r.memo,r.category,r.date].join(' ').includes(query.trim())));
+  const dayCharges=charges.filter(r=>r.date===date && r.due>0);
+  const offers=ctx.records.filter(r=>r.date===date && r.cc_status==='offered');
+  const t=clubTotals(rows,prefix);
+  const day=clubTotals(rows,date);
+  const dates=[...new Set([...ctx.schedules.map(s=>s.date),...charges.map(c=>c.date)])].sort().reverse();
+  const publishId='finance:'+prefix;
+  const published=ctx.get('published',publishId,null);
+  const publish=async ()=>{
+    if(!window.confirm(prefix+' 기간의 수입, 지출, 증감, 기말 잔액만 사이트에 공개할까요?')) return;
+    await ctx.put('published',publishId,{period:prefix,income:t.income,expense:t.expense,net:t.net,balance:t.balance,created:new Date().toISOString()});
+  };
+  const choose=d=>{if(d){setDate(d);setQuery('');setFilter('전체');} setEdit(null);};
+  const feePanel=React.useRef(null);
+  const fixedCost=ctx.get('cost',date,{});
+  return <>
+    <div className="cc-box space-y-3">
+      <div className="flex justify-between items-center gap-3 flex-wrap">
+        <h2 className="cc-title">회계 장부</h2>
+        <div className="cc-row">
+          <button type="button" className={annual?'cc-btn2':'cc-btn'} onClick={()=>{setAnnual(false);setFilter('전체');}}>월간</button>
+          <button type="button" className={annual?'cc-btn':'cc-btn2'} onClick={()=>{setAnnual(true);setFilter('전체');}}>연간</button>
+          <ClubAction className="cc-btn2" onClick={()=>clubExport(rows,year)}>{year}년 엑셀</ClubAction>
+        </div>
+      </div>
+      <div className="cc-grid">
+        <ClubField label="결산 기준일"><input type="date" value={date} className="cc-input" onChange={e=>{if(e.target.value) choose(e.target.value);}}/></ClubField>
+        <ClubField label="경기 바로 선택"><select className="cc-input" value={dates.includes(date)?date:''} onChange={e=>{if(e.target.value) choose(e.target.value);}}>
+          <option value="">경기 날짜 선택</option>{dates.map(d=><option key={d} value={d}>{clubDay(d)}</option>)}
+        </select></ClubField>
+      </div>
+      <h3 className="font-bold text-sm">{prefix} 결산</h3>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <ClubMetric label="실제 수입" value={clubWon(t.income)} tone="text-emerald-500" />
+        <ClubMetric label="지출" value={clubWon(t.expense)} tone="text-rose-500"/>
+        <ClubMetric label="순증감" value={clubWon(t.net)}/>
+        <ClubMetric label="기말 잔액" value={clubWon(t.balance)} tone="text-blue-500"/>
+      </div>
+      <p className="cc-note">기초 잔액 {clubWon(t.carry)} · 참가비와 지각비 {clubWon(t.due)} 중 {clubWon(t.received)} 수납 · 미수 {clubWon(t.unpaid)}</p>
+      <details>
+        <summary className="text-xs font-semibold cursor-pointer">결산 공개 설정 · {published?'공개 중':'비공개'}</summary>
+        <p className="cc-note my-2">선택한 기간의 합계만 공개하며 거래 내용, 미납자와 영수증은 공개하지 않아요. 장부를 수정했다면 다시 게시하세요.</p>
+        <div className="cc-row"><ClubAction onClick={publish}>{published?'합계 다시 게시':'합계 공개'}</ClubAction>
+          {published && <ClubAction className="cc-btn2" onClick={()=>ctx.del('published',publishId)}>공개 해제</ClubAction>}</div>
+      </details>
+    </div>
+    <div ref={feePanel} className="cc-box space-y-3">
+      <h3 className="cc-title">{date} 참가비·지각비</h3>
+      <p className="cc-note">참가비는 일반·게스트에게, 지각비는 지각자에게 적용해요. 입금은 두 금액을 함께 완납한 경우에 체크하세요. 경기일 기준이며 현재 회원 구분을 적용해요.</p>
+      <ClubCostEditor ctx={ctx} key={date+JSON.stringify(fixedCost)} date={date} cost={fixedCost}/>
+      {offers.length>0 && <div className="bg-amber-500/10 rounded-xl p-3 space-y-2">
+        <p className="font-bold text-sm">입금 기한이 설정된 신청자 · {offers.length}명</p>
+        <p className="cc-note">입금 확인 시 참가가 확정되고 아래 수납 내역에 반영돼요.</p>
+        {offers.map(o=>{
+          const p=ctx.players.find(person=>clubId(person)===String(o.player_id));
+          const amount=p?.group==='게스트'?fixedCost.guest??10000:fixedCost.fee??10000;
+          const expires=o.cc_offer_until?new Date(o.cc_offer_until):null;
+          return <div className="cc-row" key={o.player_id}>
+            <span className="text-sm flex-1">{p?.name||'미등록 회원'} · {clubWon(amount)}
+              {expires && <span className="cc-note block">{expires.toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}까지</span>}</span>
+            <ClubAction disabled={!!expires && Date.now()>=expires.getTime()} onClick={()=>ctx.setPaid(o.player_id,date,true)}>입금 확인·참가 확정</ClubAction>
+          </div>;
+        })}
+      </div>}
+      <div className="grid grid-cols-3 gap-1.5">
+        <ClubMetric label="청구" value={clubWon(day.due)}/>
+        <ClubMetric label="수납" value={clubWon(day.received)} tone="text-emerald-500"/>
+        <ClubMetric label="미수" value={clubWon(day.unpaid)} tone="text-rose-500"/>
+      </div>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={showUnpaid} onChange={e=>setShowUnpaid(e.target.checked)}/> 미입금만 보기</label>
+      {dayCharges.length===0 && <p className="cc-note">이 날짜의 수납 대상이 없어요.</p>}
+      {showUnpaid && dayCharges.length>0 && !dayCharges.some(c=>!c.paid) && <p className="cc-note">모두 납부했어요.</p>}
+      {dayCharges.filter(c=>!showUnpaid||!c.paid).map(c=><div key={date+':'+c.p.id} className="flex items-center justify-between flex-wrap gap-2 text-sm">
+        <span className="font-semibold flex-1 min-w-[72px] break-all">{c.p.name}</span>
+        <span className="tabular-nums">{clubWon(c.due)}{c.late>0 && <span className="block cc-note">지각비 {clubWon(c.late)} 포함</span>}</span>
+        <ClubAction className={c.paid?'cc-btn':'cc-btn2'} aria-pressed={c.paid} onClick={()=>{if(!c.paid||window.confirm(c.p.name+' 선수의 입금 확인을 취소할까요?')) return ctx.setPaid(c.p.id,date,!c.paid);}}>
+          {c.paid?'입금 완료':'미입금'}
+        </ClubAction>
+      </div>)}
+    </div>
+    {edit && <ClubLedgerEntry key={edit.key || 'new'} ctx={ctx} date={date} entry={edit.key?edit:null} finish={choose}/>}
+    <div className="cc-box space-y-3">
+      <div className="flex justify-between items-center flex-wrap gap-2"><h3 className="cc-title">{prefix} 거래 내역</h3>
+        <button type="button" className="cc-btn" disabled={!!edit} onClick={()=>setEdit({})}>＋ 수입·지출 등록</button></div>
+      <div className="cc-grid">
+        <ClubField label="항목"><select className="cc-input" value={filter} onChange={e=>setFilter(e.target.value)}>
+          {Array.from(new Set(['전체',...periodRows.map(r=>r.category)])).map(k=><option key={k}>{k}</option>)}
+        </select></ClubField>
+        <ClubField label="검색"><input className="cc-input" placeholder="날짜, 회원명, 메모" value={query} onChange={e=>setQuery(e.target.value)}/></ClubField>
+      </div>
+      <p className="cc-note">{selectedRows.length}건 · 검색 결과 수입 {clubWon(selectedRows.reduce((n,r)=>n+r.income,0))} / 지출 {clubWon(selectedRows.reduce((n,r)=>n+r.expense,0))}</p>
+      <div className="max-h-[28rem] overflow-y-auto space-y-2">
+        {selectedRows.map((r,i)=><div className="bg-slate-400/10 rounded-xl p-3 flex items-center flex-wrap gap-3 text-sm" key={r.entry?.key||i}>
+          <div className="flex-1 min-w-[120px] break-all"><b>{r.category}</b> <span className="cc-note">{r.date}</span><p>{r.memo}</p></div>
+          {r.due && !r.income ? <span className="text-amber-500">미수 {clubWon(r.due)}</span> : <b className={r.expense?'text-rose-500':'text-emerald-500'}>{r.expense?'-':'+'}{clubWon(r.expense||r.income)}</b>}
+          {r.entry?.body.receipt && <ClubAction className="cc-btn2" onClick={()=>clubReceipt(r.entry.body.receipt)}>증빙</ClubAction>}
+          <button type="button" className="cc-btn2" disabled={!!edit} onClick={()=>{if(r.entry)setEdit(r.entry);else {choose(r.date);feePanel.current?.scrollIntoView?.({block:'start',behavior:'smooth'});}}}>{r.entry?'수정':'경기 선택'}</button>
+        </div>)}
+      </div>
+    </div>
+  </>;
+};
+const ClubPublished = ({ctx})=>{
+  const items=clubOrdered(ctx.list('published').filter(x=>x.key.startsWith('finance:')));
+  return <div className="cc-box space-y-3">
+    <h2 className="cc-title">공개 결산</h2>
+    {!items.length && <p className="cc-note">아직 공개된 결산이 없어요.</p>}
+    {items.map(({key,body:b})=><div key={key} className="space-y-2">
+      <h3 className="font-bold text-sm">{b.period} <span className="cc-note">· {new Date(b.created).toLocaleDateString('ko-KR')} 게시</span></h3>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <ClubMetric label="수입" value={clubWon(b.income)}/><ClubMetric label="지출" value={clubWon(b.expense)}/>
+        <ClubMetric label="순증감" value={clubWon(b.net)}/><ClubMetric label="기말 잔액" value={clubWon(b.balance)}/>
+      </div>
+    </div>)}
+  </div>;
+};
+
+const clubOpenLoans = b => (b.loans || []).filter(l=>!l.returned);
+const clubOut = b => clubOpenLoans(b).reduce((a,l)=>a+Number(l.qty),0);
+const clubGearNew = ()=>({name:'',storage:'',owner:'',total:1,repair:0,condition:'양호',memo:'',loans:[]});
+const ClubGearForm = ({ctx,item,done})=>{
+  const [form,setForm]=useState(item?.body || clubGearNew);
+  const save=async()=>{
+    if(!form.name.trim() || !clubValid(form.total) || !clubValid(form.repair)) return alert('이름과 0개 이상의 정수 수량을 입력해 주세요.');
+    if(Number(form.total)<Number(form.repair)+clubOut(form)) return alert('총 보유량보다 대여·사용 불가 수량 합이 큽니다.');
+    if(await ctx.put('gear',item?.key||clubUid(),{...form,created:form.created||new Date().toISOString(),total:Number(form.total),repair:Number(form.repair)})) done();
+  };
+  return <div className="space-y-3">
+    <div className="cc-grid">
+      {[['name','용품명'],['total','총 보유량'],['repair','사용 불가 수량'],['owner','관리 담당자'],['storage','보관 장소'],['memo','구입·수리 메모']].map(([k,label])=><ClubField key={k} label={label}>
+        <input className="cc-input" type={k==='total'||k==='repair'?'number':'text'} min={0} maxLength={120} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}/>
+      </ClubField>)}
+      <ClubField label="상태"><select className="cc-input" value={form.condition} onChange={e=>setForm({...form,condition:e.target.value})}>
+        {['양호','세탁 필요','보충 필요','수리 필요','교체 필요'].map(v=><option key={v}>{v}</option>)}
+      </select></ClubField>
+    </div>
+    <div className="cc-row"><ClubAction onClick={save}>저장</ClubAction><button type="button" className="cc-btn2" onClick={done}>취소</button></div>
+  </div>;
+};
+const ClubGearItem = ({ctx,item:{key,body:b}})=>{
+  const [editing,setEditing]=useState(false);
+  const [name,setName]=useState('');
+  const [qty,setQty]=useState(1);
+  const [due,setDue]=useState('');
+  const [busy,setBusy]=useState(false);
+  const out=clubOut(b), free=b.total-b.repair-out;
+  const loans=b.loans||[],today=getTodayDateString();
+  const lend=async()=>{
+    if(!name.trim() || !clubValid(qty,1) || Number(qty)>free || (due && due<today)) return alert('대여자, 대여 가능 수량과 반납 예정일을 확인해 주세요.');
+    const loan={id:clubUid(),name:name.trim(),qty:Number(qty),date:today,due,returned:''};
+    setBusy(true);
+    try {if(await ctx.put('gear',key,{...b,loans:[loan,...loans]})){setName('');setQty(1);setDue('');}}
+    finally {setBusy(false);}
+  };
+  const giveBack=async loan=>{
+    if(!window.confirm(loan.name+' 님이 대여한 '+loan.qty+'개를 모두 반납 처리할까요?')) return;
+    setBusy(true);
+    try{await ctx.put('gear',key,{...b,loans:loans.map(l=>l.id===loan.id?{...l,returned:today}:l)});}
+    finally{setBusy(false);}
+  };
+  if(editing) return <div className="cc-box"><ClubGearForm ctx={ctx} item={{key,body:b}} done={()=>setEditing(false)}/></div>;
+  return <div className="cc-box space-y-3">
+    <div className="flex flex-wrap gap-2 justify-between items-center">
+      <h3 className="cc-title break-all">{b.name}</h3>
+      <span className={'font-semibold text-xs px-2.5 py-1 rounded-full '+(b.condition==='양호'?'bg-emerald-500/10 text-emerald-500':'bg-orange-500/10 text-orange-500')}>{b.condition}</span>
+    </div>
+    <p className="cc-note break-all">보관 {b.storage||'미정'} · 담당 {b.owner||'미정'}{b.memo?' · '+b.memo:''}</p>
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+      <ClubMetric label="사용 가능" value={free+'개'} tone="text-blue-500"/>
+      <ClubMetric label="대여 중" value={out+'개'}/><ClubMetric label="사용 불가" value={b.repair+'개'}/><ClubMetric label="총 보유" value={b.total+'개'}/>
+    </div>
+    {clubOpenLoans(b).map(l=><div key={l.id} className="cc-row">
+      <p className="flex-1 text-sm break-all"><b>{l.name} · {l.qty}개</b><br/><span className="cc-note">{l.date} 대여　{l.due||'예정일 미정'}</span>
+        {l.due && l.due<today && <strong className="text-rose-500"> 반납 지연</strong>}</p>
+      <ClubAction className="cc-btn2" disabled={busy} onClick={()=>giveBack(l)}>반납 처리</ClubAction>
+    </div>)}
+    {free>0 && <details>
+      <summary className="cursor-pointer font-semibold text-sm">＋ 대여 등록</summary>
+      <div className="cc-grid mt-3 mb-2">
+        <ClubField label="대여자"><input className="cc-input" value={name} maxLength={48} onChange={e=>setName(e.target.value)} list="cc-gear-names"/></ClubField>
+        <ClubField label="수량"><input className="cc-input" value={qty} type="number" min={1} max={free} onChange={e=>setQty(e.target.value)}/></ClubField>
+        <ClubField label="반납 예정일"><input className="cc-input" type="date" min={today} value={due} onChange={e=>setDue(e.target.value)}/></ClubField>
+      </div>
+      <ClubAction disabled={busy} onClick={lend}>대여 처리</ClubAction>
+    </details>}
+    {loans.some(l=>l.returned) && <details>
+      <summary className="cursor-pointer text-sm font-medium">반납 이력</summary>
+      {loans.filter(l=>l.returned).map(l=><p className="cc-note break-all" key={l.id}>{l.date} ~ {l.returned} · {l.name} · {l.qty}개</p>)}
+    </details>}
+    <div className="cc-row">
+      <button type="button" className="cc-btn2" disabled={busy} onClick={()=>setEditing(true)}>재고·보관 정보 수정</button>
+      {out===0 && <ClubAction disabled={busy} className="cc-btn2" onClick={()=>clubDelete(ctx,'gear',key,b.name+' 및 대여 이력')}>삭제</ClubAction>}
+    </div>
+  </div>;
+};
+const ClubGear = ({ctx})=>{
+  const [add,setAdd]=useState(false);
+  const [q,setQ]=useState('');
+  const items=clubOrdered(ctx.list('gear'));
+  const filtered=items.filter(({body:b})=>[b.name,b.owner,b.storage,b.condition,...clubOpenLoans(b).map(l=>l.name)].join(' ').includes(q.trim()));
+  return <>
+    <datalist id="cc-gear-names">{ctx.players.map(p=><option key={p.id} value={p.name}/>)}</datalist>
+    <div className="cc-box space-y-3">
+      <div className="flex items-center justify-between flex-wrap gap-3"><h2 className="cc-title">용품 {items.length}종 · 대여 {items.reduce((s,i)=>s+clubOut(i.body),0)}개</h2>
+        <button type="button" className="cc-btn" onClick={()=>setAdd(!add)}>{add?'접기':'＋ 용품 추가'}</button></div>
+      {add && <ClubGearForm ctx={ctx} done={()=>setAdd(false)}/>}
+      <input className="cc-input" placeholder="용품, 담당자, 대여자, 보관 장소 검색" aria-label="용품 검색" value={q} onChange={e=>setQ(e.target.value)}/>
+    </div>
+    {!filtered.length && <p className="cc-box cc-note">표시할 용품이 없어요.</p>}
+    {filtered.map(item=><ClubGearItem key={item.key+JSON.stringify(item.body)} ctx={ctx} item={item}/>)}
+  </>;
+};
+const ClubHandover = ({ctx})=>{
+  const [edit,setEdit]=useState(null);
+  const [done,setDone]=useState(false);
+  const [query,setQuery]=useState('');
+  const notes=clubOrdered(ctx.list('handover'));
+  const visible=notes.filter(({body:b})=>!!b.done===done && [b.text,b.owner,b.topic,b.date].join(' ').includes(query.trim()));
+  const save=async()=>{
+    if (!edit.text.trim()) return alert('전달할 내용을 작성해 주세요.');
+    const {key,...body}=edit;
+    if(await ctx.put('handover',key,{...body,text:body.text.trim()})){setEdit(null);setQuery('');setDone(body.done);}
+  };
+  return <>
+    <div className="cc-box space-y-3">
+      <h2 className="cc-title">운영진 인수인계</h2>
+      <p className="cc-note">진행 중인 업무와 다음 담당자가 확인할 내용을 적어 주세요. 비밀번호나 계좌 인증 정보는 남기지 마세요.</p>
+      <div className="cc-row">{[false,true].map(v=><button type="button" className={done===v?'cc-btn':'cc-btn2'} key={String(v)} onClick={()=>setDone(v)}>{v?'완료':'진행 중'} {notes.filter(s=>!!s.body.done===v).length}</button>)}
+        <button type="button" className="cc-btn2" disabled={!!edit} onClick={()=>setEdit({...clubNewId(),text:'',topic:'경기 준비',owner:'',date:ctx.selectedDate,done:false})}>＋ 업무 추가</button></div>
+      <input className="cc-input" placeholder="검색할 담당자 또는 내용" aria-label="인수인계 검색" value={query} onChange={e=>setQuery(e.target.value)}/>
+    </div>
+    {edit && <div className="cc-box space-y-3">
+      <div className="cc-grid">
+        <ClubField label="분류"><select className="cc-input" value={edit.topic} onChange={e=>setEdit({...edit,topic:e.target.value})}>
+          {['경기 준비','구장 예약','장비','회원 관리','정산','기타'].map(v=><option key={v}>{v}</option>)}</select></ClubField>
+        <ClubField label="담당자"><input className="cc-input" value={edit.owner} maxLength={60} onChange={e=>setEdit({...edit,owner:e.target.value})}/></ClubField>
+        <ClubField label="기한"><input type="date" className="cc-input" value={edit.date||''} onChange={e=>setEdit({...edit,date:e.target.value})}/></ClubField>
+      </div>
+      <ClubField label="전달 사항"><textarea className="cc-input" rows={3} maxLength={1500} value={edit.text} onChange={e=>setEdit({...edit,text:e.target.value})}/></ClubField>
+      <div className="cc-row"><ClubAction onClick={save}>저장</ClubAction><button type="button" className="cc-btn2" onClick={()=>setEdit(null)}>취소</button></div>
+    </div>}
+    {!visible.length && <p className="cc-box cc-note">표시할 인수인계가 없어요.</p>}
+    {visible.map(({key,body:b})=><article key={key} className="cc-box space-y-2">
+      <p className="text-sm font-bold break-all">{b.topic} · {b.owner||'담당 미정'} <span className={b.date && !done && b.date<getTodayDateString()?'text-rose-500':'cc-note'}>{b.date?'기한 '+b.date:'기한 없음'}</span></p>
+      <p className="text-sm whitespace-pre-wrap break-words">{b.text}</p>
+      <div className="cc-row">
+        <ClubAction disabled={!!edit} onClick={()=>ctx.put('handover',key,{...b,done:!b.done})}>{done?'다시 열기':'완료 처리'}</ClubAction>
+        <button type="button" className="cc-btn2" disabled={!!edit} onClick={()=>setEdit({...b,key})}>수정</button>
+        {done && <ClubAction className="cc-btn2" disabled={!!edit} onClick={()=>clubDelete(ctx,'handover',key,'인수인계')}>삭제</ClubAction>}
+      </div>
+    </article>)}
+  </>;
+};
+
+const clubVenueKey = name=>'ground-'+String(name).trim().normalize('NFKC').toLowerCase().replace(/\s+/g,'').replace(/:/g,'∶').slice(0,120);
+const clubVenueFields={turf:'잔디',access:'접근성',parking:'주차',facility:'편의시설',price:'가격 만족도'};
+const clubAverage = nums => nums.length ? nums.reduce((a,b)=>a+b,0)/nums.length : null;
+const clubScores = reviews => {
+  const valid = n => Number.isInteger(n) && n>=1 && n<=5;
+  const fields = Object.keys(clubVenueFields).map(k=>[k,clubAverage(reviews.map(r=>r.body[k]).filter(valid))]);
+  const byPerson = reviews.map(r=>clubAverage(Object.keys(clubVenueFields).map(k=>r.body[k]).filter(valid))).filter(n=>n!==null);
+  return {fields,avg:clubAverage(byPerson),count:byPerson.length};
+};
+const clubGrounds = ctx=>{
+  const index=new Map();
+  const add = (key,name,detail) => {
+    if(!index.has(key)) index.set(key,{key,name,detail,dates:[],next:[],visits:0});
+    const g=index.get(key);
+    if(detail && !g.detail) g.detail=detail;
+    return g;
+  };
+  const visits = new Map();
+  for(const r of ctx.records) if (clubBooked(r)) visits.set(r.date,(visits.get(r.date)||0)+1);
+  for(const {key,body:b} of ctx.list('venue')){
+    if(b.name) add(key,b.name,b.detail);
+  }
+  for(const s of [...ctx.schedules].sort((a,b)=>b.date.localeCompare(a.date))){
+    const {mapQuery:name,detail}=parseMatchLocation(s.location);
+    if (!name) continue;
+    const g=add(clubVenueKey(name),name,detail);
+    if (s.is_completed) {g.dates.push(s.date);g.visits+=visits.get(s.date)||0;}
+    else if (s.date>=getTodayDateString()) g.next.unshift(s.date);
+  }
+  const allReviews=ctx.list('review');
+  return [...index.values()].map(g=>{
+    const reviews=allReviews.filter(v=>v.key.startsWith(g.key+':') && !v.key.slice(g.key.length+1).includes(':'));
+    return {...g,reviews,...clubScores(reviews)};
+  });
+};
+const ClubGroundEditor = ({ctx,place,done})=>{
+  const [form,setForm]=useState({name:place?.name||'',detail:place?.detail||'',notes:'',price:'',...ctx.get('venue',place?.key||'-',{})});
+  const save=async()=>{
+    const name=form.name.trim();
+    if(!name || name==='미정' || (form.price!==''&&!clubValid(form.price))) return alert('구장명과 대관료를 확인해 주세요.');
+    const key=place?.key || clubVenueKey(name);
+    if(!place && clubGrounds(ctx).some(g=>g.key===key)) return alert('이미 등록된 구장입니다. 해당 구장에서 정보를 수정해 주세요.');
+    if(await ctx.put('venue',key,{...form,name})) done();
+  };
+  return <div className="space-y-2">
+    <div className="cc-grid">
+      <ClubField label="구장명 (경기 장소 첫 줄과 동일하게)"><input className="cc-input" maxLength={110} disabled={!!place} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></ClubField>
+      <ClubField label="통상 1회 대관료 (원, 선택)"><input className="cc-input" type="number" min={0} value={form.price} onChange={e=>setForm({...form,price:e.target.value})}/></ClubField>
+    </div>
+    <ClubField label="주소·상세 위치"><textarea className="cc-input" rows={2} maxLength={300} value={form.detail} onChange={e=>setForm({...form,detail:e.target.value})}/></ClubField>
+    <ClubField label="공개 안내"><textarea className="cc-input" rows={2} maxLength={500} placeholder="실내외 구분, 주차 시간, 샤워장 등" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/></ClubField>
+    <div className="cc-row"><ClubAction onClick={save}>구장 정보 저장</ClubAction>
+      <button type="button" className="cc-btn2" onClick={done}>취소</button></div>
+  </div>;
+};
+const ClubGroundReview = ({ctx,g,uid})=>{
+  const key=g.key+':'+uid;
+  const old=ctx.get('review',key,null);
+  const [draft,setDraft]=useState(()=>Object.fromEntries(Object.keys(clubVenueFields).map(k=>[k,old?.[k] || ''])));
+  const [comment,setComment]=useState(typeof old?.comment==='string'?old.comment:'');
+  const save=async()=>{
+    const scores=Object.fromEntries(Object.entries(draft).filter(([,n])=>n!=='').map(([k,n])=>[k,Number(n)]));
+    if(!Object.keys(scores).length) return alert('평가할 수 있는 항목을 한 가지 이상 선택해 주세요.');
+    await ctx.put('review',key,{...scores,comment:comment.trim(),created:new Date().toISOString()});
+  };
+  return <details>
+    <summary className="cursor-pointer text-sm font-semibold">{old?'내 후기 수정':'이 구장 평가하기'}</summary>
+    <p className="cc-note my-2">선수별로 한 번씩 공개 평가해요. 경험해 보지 못한 항목은 비워 두세요. 1점은 아쉬움, 5점은 매우 만족이에요.</p>
+    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      {Object.entries(clubVenueFields).map(([k,label])=><ClubField key={k} label={label}>
+        <select className="cc-input" value={draft[k]} onChange={e=>setDraft({...draft,[k]:e.target.value})}>
+          <option value="">미평가</option>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}점</option>)}
+        </select>
+      </ClubField>)}
+    </div>
+    <textarea aria-label="후기 내용" className="cc-input my-2" rows={2} maxLength={300} value={comment} placeholder="다른 회원에게 도움이 될 내용 (선택)" onChange={e=>setComment(e.target.value)}/>
+    <div className="cc-row"><ClubAction onClick={save}>후기 저장</ClubAction>
+      {old && <ClubAction className="cc-btn2" onClick={()=>clubDelete(ctx,'review',key,'내 후기')}>삭제</ClubAction>}</div>
+  </details>;
+};
+const ClubGround = ({ctx,g})=>{
+  const [editing,setEditing]=useState(false);
+  const info=ctx.get('venue',g.key,{});
+  const uid=clubId(ctx.me);
+  const used=ctx.records.some(r=>String(r.player_id)===uid && g.dates.includes(r.date) && ['present','late'].includes(r.cc_status||'present'));
+  return <article className="cc-box space-y-3">
+    <div className="flex flex-wrap gap-2 items-start justify-between">
+      <div className="flex-1 min-w-[140px] break-all">
+        <h3 className="cc-title">{g.name}</h3>
+        <p className="cc-note whitespace-pre-wrap">{g.detail}</p>
+      </div>
+      <span className="font-bold text-sm text-amber-500">{g.avg?'★ '+g.avg.toFixed(1)+' / 5 · '+g.count+'명':'아직 평가 없음'}</span>
+    </div>
+    {info.notes && <p className="text-sm whitespace-pre-wrap break-words">{info.notes}</p>}
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="p-2 bg-slate-400/10 rounded-xl">이용 {g.dates.length}회 · 누적 {g.visits}명</span>
+      {g.dates[0] && <span className="p-2 bg-slate-400/10 rounded-xl">최근 {g.dates[0]}</span>}
+      {g.next[0] && <span className="p-2 text-blue-500 bg-blue-500/10 rounded-xl">다음 {g.next[0]}</span>}
+      {info.price!=='' && info.price!=null && <span>회당 {clubWon(info.price)}</span>}
+    </div>
+    {g.count>0 && <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      {g.fields.map(([k,n])=><ClubMetric key={k} label={clubVenueFields[k]} value={n?n.toFixed(1):'—'}/>)}
+    </div>}
+    {g.reviews.some(v=>typeof v.body.comment==='string' && v.body.comment.trim()) && <details>
+      <summary className="text-sm font-semibold cursor-pointer">회원 후기 보기</summary>
+      {g.reviews.map(v=>typeof v.body.comment==='string' && v.body.comment.trim() && <p className="text-sm p-2 rounded-xl bg-slate-400/10 mt-2 break-words whitespace-pre-wrap" key={v.key}>{v.body.comment}</p>)}
+    </details>}
+    {uid && (used || ctx.get('review',g.key+':'+uid,null)) ? <ClubGroundReview key={uid+JSON.stringify(ctx.get('review',g.key+':'+uid,null))} ctx={ctx} g={g} uid={uid}/> : <p className="cc-note">경기 종료 후 실제 출전한 선수가 본인 인증을 마치면 후기를 남길 수 있어요.</p>}
+    <div className="cc-row">
+      <a className="cc-btn2" href={'https://map.naver.com/p/search/'+encodeURIComponent(g.name)} target="_blank" rel="noreferrer">지도 보기</a>
+      {ctx.isAdmin && <button type="button" className="cc-btn2" onClick={()=>setEditing(!editing)}>구장 정보 수정</button>}
+    </div>
+    {ctx.isAdmin && editing && <ClubGroundEditor ctx={ctx} place={g} done={()=>setEditing(false)}/>}
+  </article>;
+};
+const ClubVenues = ({ctx})=>{
+  const [q,setQ]=useState('');
+  const [sort,setSort]=useState('이용 횟수');
+  const [add,setAdd]=useState(false);
+  const places=clubGrounds(ctx).filter(g=>(g.name+' '+g.detail).includes(q.trim())).sort((a,b)=>
+    (sort==='평점'?(b.avg||0)-(a.avg||0):sort==='최근 이용'?(b.dates[0]||'').localeCompare(a.dates[0]||''):b.dates.length-a.dates.length) || a.name.localeCompare(b.name,'ko'));
+  return <>
+    <div className="cc-box space-y-3">
+      <h2 className="cc-title">구장 이용 기록과 후기</h2>
+      <p className="cc-note">경기 장소 첫 줄의 구장명으로 집계해요. 종료한 경기만 이용 횟수에 포함하며 각 회원이 평가한 항목의 평균에 동일한 비중을 둡니다.</p>
+      <div className="cc-grid">
+        <ClubField label="구장 찾기"><input className="cc-input" value={q} placeholder="이름, 주소 검색" onChange={e=>setQ(e.target.value)}/></ClubField>
+        <ClubField label="정렬"><select className="cc-input" value={sort} onChange={e=>setSort(e.target.value)}>{['이용 횟수','평점','최근 이용'].map(k=><option key={k}>{k}</option>)}</select></ClubField>
+      </div>
+      {ctx.isAdmin && (add?<ClubGroundEditor ctx={ctx} done={()=>{setAdd(false);setQ('');}}/>:<button type="button" className="cc-btn2" onClick={()=>setAdd(true)}>＋ 구장 직접 등록</button>)}
+    </div>
+    {!places.length && <p className="cc-box cc-note">표시할 구장이 없어요.</p>}
+    {places.map(g=><ClubGround key={g.key} ctx={ctx} g={g}/>)}
+  </>;
+};
+function CCClub({ctx}){
+  const [tab,setTab]=useState('survey');
+  const staff=ctx.isAdmin||ctx.canFinance||ctx.canRecord;
+  const tabs=[
+    ['survey','일정 조사',ClubSurveys], ['venue','구장 후기',ClubVenues],
+    ...(ctx.canFinance?[['ledger','회계 장부',ClubFinance]]:[]),
+    ...(staff?[['gear','용품 대여',ClubGear],['handover','인수인계',ClubHandover]]:[]),
+    ['published','공개 결산',ClubPublished]
+  ];
+  const [active,,Panel]=tabs.find(t=>t[0]===tab)||tabs[0];
+  return <section className={'space-y-4 '+getTheme(ctx.darkMode).textTitle} aria-label="동아리 운영">
+    <nav className="cc-row" aria-label="운영 메뉴">
+      {tabs.map(([id,label])=><button type="button" key={id} aria-pressed={active===id}
+        className={active===id?'cc-btn':'cc-btn2'} onClick={()=>setTab(id)}>{label}</button>)}
+    </nav>
+    <Panel ctx={ctx} key={active+':'+clubId(ctx.me)}/>
+  </section>;
+}
+
+// ── 공유 전광판 · 라운드 · 친선전 ──────────────────────────────────────────
+function ccPitchEmpty() {
+  return {rounds: [], schedule: [], bibs: {}, live: null};
+}
+function ccPitchLegacy(date) {
+  const b = ccPitchEmpty();
+  try {
+    for (const key of ['rounds', 'bibs', 'schedule']) {
+      const data = JSON.parse(localStorage.getItem('chong2_'+key+'_'+date) || 'null');
+      if (key === 'bibs' && data && typeof data === 'object') b.bibs = data;
+      else if (key === 'schedule' && Array.isArray(data)) b.schedule = data;
+      else if (key === 'rounds' && Array.isArray(data)) {
+        b.rounds = data.map(r => ({...r, events: (r.events || []).map(e => ({...e, linked:false})), legacy:true}));
+      }
+    }
+  } catch {}
+  return b;
+}
+function useCCBoard(ctx) {
+  const date = ctx.selectedDate;
+  const lock = React.useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [local, setLocal] = useState(null);
+  useEffect(() => setLocal({date, data: ccPitchLegacy(date)}), [date]);
+  const server = ctx.get('board', date, null);
+  const legacy = !server && local?.date === date ? local.data : null;
+  const state = {...ccPitchEmpty(), ...(server || legacy || {})};
+  const pendingImport = !!legacy && (legacy.rounds.length || legacy.schedule.length || Object.keys(legacy.bibs).length);
+  const save = async (next, refresh = false) => {
+    if (!ctx.canRecord || lock.current) return false;
+    if (pendingImport && !confirm('이 브라우저의 기존 대진·라운드·조끼 기록도 함께 공유할까요? 기존 골과 도움은 다시 더하지 않습니다.')) return false;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const ok = await ctx.put('board', date, next);
+      if (ok && refresh) await ctx.refresh();
+      return ok;
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  };
+  const cycle = n => {
+    const color = getBibObj(state.bibs[n], n);
+    const next = BIB_COLORS[(BIB_COLORS.indexOf(color) + 1) % BIB_COLORS.length];
+    return save({...state, bibs: {...state.bibs, [n]: next.id}});
+  };
+  return {state, save, busy, cycle, pendingImport};
+}
+const ccPitchId = () => globalThis.crypto?.randomUUID?.() || (Date.now()+'-'+Math.random());
+const ccPitchFormat = ms => formatTime(Math.floor(Math.max(0, ms)/1000));
+function ccPitchRoster(ctx, pool, date, friendly, teamA, teamB) {
+  const byId = new Map(ctx.players.map(p => [String(p.id), p]));
+  return pool.filter(r => r.date === date).flatMap(r => {
+    const id = String(r.player_id);
+    const p = byId.get(id);
+    if (!p) return [];
+    let team = Number(r.team);
+    if (friendly) {
+      if (!friendly.callups.includes(id)) return [];
+      team = 1;
+    }
+    if (team !== teamA && team !== teamB) return [];
+    return [{id, name:p.name, team, ms:0, gkMs:0, active:false, gk:false}];
+  });
+}
+function ccPitchInit(ctx, pool, date, friendly, teams, state, pair) {
+  const [teamA, teamB] = friendly ? [1,2] : (pair || state.schedule[state.rounds.length] || [teams[0],teams[1]]);
+  const roster = ccPitchRoster(ctx, pool, date, friendly, teamA, teamB);
+  const history = state.rounds.flatMap(r => r.roster || []);
+  for (const team of [teamA, teamB]) {
+    const load = p => history.filter(r => r.id === p.id).reduce((s,r) => s+r.seconds,0);
+    roster.filter(p => p.team === team).sort((a,b) => load(a)-load(b)).slice(0,5).forEach(p => {p.active = true;});
+  }
+  return {teamA,teamB,roster,events:[],span:state.period || 900000,elapsed:0,started:0,away:friendly?.name || ''};
+}
+// 스톱워치가 가동 중이면 마지막 변경 시각부터의 차이를 반영. 일시 정지·백그라운드 시간 이중 계산 방지.
+function ccPitchAt(live, now) {
+  if (!live.started) return live;
+  const elapsed = Math.min(live.span, live.elapsed + Math.max(0, now-live.started));
+  const delta = elapsed-live.elapsed;
+  return {...live, elapsed, started: elapsed < live.span ? Math.max(now,live.started) : 0,
+    roster: live.roster.map(p => p.active ? {...p, ms:p.ms+delta, gkMs:p.gkMs+(p.gk ? delta : 0)} : p)};
+}
+function ccPitchTally(match) {
+  const count = (team) => match.events.filter(e => e.teamNo === team && e.type !== 'assist').length;
+  return {...match, scoreA:count(match.teamA),scoreB:count(match.teamB),
+    roster:match.roster.map(p => ({...p, seconds:Math.round(p.ms/1000), gkSeconds:Math.round(p.gkMs/1000),
+      goals:match.events.filter(e => e.scorerId === p.id).length, assists:match.events.filter(e => e.assisterId === p.id).length}))};
+}
+function ccPitchStandings(rounds) {
+  const result = {};
+  for (const r of rounds) {
+    for (const side of ['A','B']) {
+      const teamNo=r['team'+side];
+      const x = result[teamNo] ||= {teamNo,played:0,wins:0,losses:0,draws:0,gd:0,gf:0,points:0};
+      const goals=r['score'+side], diff=goals-r[side==='A'?'scoreB':'scoreA'];
+      x.played++; x.gf+=goals; x.gd+=diff;
+      if (diff>0) { x.wins++; x.points+=3; }
+      else if (diff===0) { x.draws++; x.points++; }
+      else x.losses++;
+    }
+  }
+  return Object.values(result).sort((a,b)=>b.points-a.points||b.gd-a.gd||b.gf-a.gf);
+}
+function ccPitchWhistle() {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    for (const [delay,span] of [[0,.2],[.3,.2],[.6,1]]) {
+      const osc=ac.createOscillator(), vol=ac.createGain(), t=ac.currentTime+delay;
+      osc.connect(vol); vol.connect(ac.destination); osc.frequency.value=2600;
+      vol.gain.setValueAtTime(.12,t); vol.gain.linearRampToValueAtTime(0,t+span);
+      osc.start(t); osc.stop(t+span);
+    }
+    setTimeout(()=>ac.close().catch(()=>{}),2100);
+  } catch {}
+}
+function CCPitchLog({round, remove, mutable}) {
+  return <div className="space-y-2">{round.events.map((e,i)=>
+    <div key={e.id || i} className="flex items-center justify-between gap-2 text-xs border-b border-slate-400/15 py-2">
+      <span><b className="tabular-nums">{e.time}</b> · {e.teamNo === 2 && round.away ? round.away : 'T'+e.teamNo} · {e.scorerName ? '⚽ '+e.scorerName : e.type === 'assist' ? '' : '팀 득점'} {e.assisterName && '도움 '+e.assisterName} {!e.linked && (e.scorerName || e.assisterName) && ' (미연동)'}</span>
+      {mutable && <button type="button" className="text-rose-500 font-bold shrink-0 p-1" onClick={()=>remove(e.id)}>취소</button>}
+    </div>)}</div>;
+}
+function CCLiveBoard({ctx, pool, teams, board, standings}) {
+  const date=ctx.selectedDate;
+  const [demo, setDemo] = useState(null);
+  const state=demo || board.state;
+  const [picker, setPicker] = useState(null);
+  const [linked, setLinked] = useState(true);
+  const [swap, setSwap] = useState({});
+  const [now, setNow] = useState(0);
+  const [flash, setFlash] = useState('');
+  const [friendlyInfo, setFriendlyInfo] = useState(false);
+  
+  const canEdit=!!demo || ctx.canRecord;
+  const busy=board.busy;
+  const friendly=ctx.get('friendly',date,null);
+  const raw = state.live || ccPitchInit(ctx,pool,date,friendly,teams,state);
+  const live=ccPitchTally(ccPitchAt(raw,now));
+  const fresh = ccPitchRoster(ctx,pool,date,friendly,live.teamA,live.teamB);
+  const mismatched = fresh.length!==live.roster.length || live.roster.some(p=>!fresh.some(q=>q.id===p.id && q.team===p.team));
+  const active = !!live.started;
+  const staged = !!(live.elapsed || live.events.length || active);
+  const rounds = state.rounds;
+  const theme=getTheme(ctx.darkMode);
+  const announce=(msg)=>setFlash(msg);
+  const table=demo ? ccPitchStandings(rounds) : standings;
+  const previousRemaining = React.useRef(null);
+  const label = n => friendly ? (n===1 ? '총총 FC' : friendly.name) : 'TEAM '+n;
+  const color = n => getBibObj(friendly ? (n===1 ? friendly.homeColor : friendly.awayColor) : state.bibs[n],n);
+  const history = rounds.flatMap(r=>r.roster || []);
+  const lastGK = new Set([live.teamA,live.teamB].flatMap(n => {
+    const prev = rounds.slice().reverse().find(r=>r.teamA===n || r.teamB===n);
+    return (prev?.roster || []).filter(p=>p.team===n && p.gkSeconds>0).map(p=>p.id);
+  }));
+  const total=(p,isGk=false)=>history.filter(h=>h.id===p.id).reduce((s,h)=>s+(isGk?h.gkSeconds:h.seconds)*1000,isGk?p.gkMs:p.ms);
+  useEffect(()=>{
+    if (!raw.started) {previousRemaining.current=null; return;}
+    const update=()=>{
+      const tick=Date.now();
+      const left=raw.span-raw.elapsed-Math.max(0,tick-raw.started);
+      if(left<=0 && previousRemaining.current>0 && canEdit) ccPitchWhistle();
+      previousRemaining.current=left; setNow(tick);
+    };
+    update();
+    const timer=setInterval(update,500);
+    return ()=>clearInterval(timer);
+  },[raw.started,raw.span,raw.elapsed,canEdit]);
+  useEffect(()=>{if(!flash)return;const t=setTimeout(()=>setFlash(''),2800);return ()=>clearTimeout(t);},[flash]);
+  const commit=async(next,msg='',stats=false)=>{
+    if(!canEdit || busy || !date) return false;
+    if(demo) setDemo(next);
+    else if(!(await board.save(next,stats))) return false;
+    if(msg) announce(msg);
+    setNow(Date.now()); return true;
+  };
+  const change=(fn,msg,stats=false)=>{
+    const x=ccPitchAt(raw,Date.now());
+    return commit({...state,live:fn(x)},msg,stats);
+  };
+  const drawPair=(pair,schedule=state.schedule)=>{
+    if(staged || friendly) return;
+    if(pair[0]===pair[1]) return alert('두 팀을 다르게 선택해주세요.');
+    setSwap({});
+    return commit({...state,schedule,live:ccPitchInit(ctx,pool,date,null,teams,state,pair)});
+  };
+  const changeSpan=(ms)=>{
+    if(staged) return;
+    const period=Math.max(60000, Math.min(7200000,ms));
+    return commit({...state,period,live:{...raw,span:period}});
+  };
+  const score=async(teamNo, scorerId='', assisterId='', type='goal')=>{
+    if (scorerId && scorerId===assisterId) return;
+    const lookup=id=>live.roster.find(p=>p.team===teamNo && p.id===id && p.active);
+    if ((scorerId && !lookup(scorerId)) || (assisterId && !lookup(assisterId)) || ![live.teamA,live.teamB].includes(teamNo)) return alert('출전 명단이 변경되었어요. 다시 선택해주세요.');
+    const e={id:ccPitchId(), teamNo, type, scorerId, assisterId, linked:!!(!demo && linked && (scorerId || assisterId)),
+      scorerName:lookup(scorerId)?.name || '', assisterName:lookup(assisterId)?.name || ''};
+    if(await change(x=>({...x,events:[{...e,time:ccPitchFormat(x.span-x.elapsed)},...x.events]}),type==='assist'?'도움 기록 완료':'득점 기록 완료',e.linked)) setPicker(null);
+  };
+  const removeEvent=(id)=>{
+    const event=raw.events.find(e=>e.id===id);
+    if(event) return change(x=>({...x,events:x.events.filter(e=>e.id!==id)}),'기록을 되돌렸어요.',event.linked);
+  };
+  const closeRound=async()=>{
+    if(!confirm((live.elapsed===0?'타이머를 사용하지 않아 출전 시간이 없습니다. 개인 승률에는 반영되지 않아요. ':'')+'이 라운드를 저장하고 다음 라운드로 넘어갈까요?')) return;
+    const x=ccPitchTally(ccPitchAt(raw,Date.now()));
+    const saved={...x,id:ccPitchId(),started:0,round:rounds.length+1,duration:Math.round(x.elapsed/1000),savedAt:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})};
+    const next={...state, rounds:[...rounds,saved], live:null};
+    next.live=ccPitchInit(ctx,pool,date,friendly,teams,next,state.schedule[rounds.length+1] || [x.teamA,x.teamB]);
+    if(await commit(next,saved.round+'R 저장 완료')) setSwap({});
+  };
+  const editRound=(round,eventId)=>{
+    if (!confirm((eventId?'해당 기록을 취소할까요?':'라운드 전체를 삭제할까요?')+(round.legacy?' 이전 버전의 개인 기록은 직접 수정해주세요.':' 연결된 골과 도움도 함께 취소돼요.'))) return;
+    const revised=rounds.flatMap(r => r.id!==round.id ? [r] : eventId ? [ccPitchTally({...r,events:r.events.filter(e=>e.id!==eventId)})] : []);
+    return commit({...state,rounds:revised.map((r,i)=>({...r,round:i+1}))},'수정 완료',true);
+  };
+  const sub=(outId,inId,team)=>{
+    const out=raw.roster.find(p=>p.team===team && p.id===outId && p.active);
+    const into=raw.roster.find(p=>p.team===team && p.id===inId && !p.active);
+    if(!out || !into) return alert('교체할 두 선수를 다시 선택해주세요.');
+    return change(x=>({...x, roster:x.roster.map(p=>p.id===out.id ? {...p,active:false,gk:false} : p.id===into.id ? {...p,active:true,gk:out.gk} : p)}),out.name+' → '+into.name+(out.gk?' · GK':''));
+  };
+  const keeper=(team,id)=>change(x=>({...x, roster:x.roster.map(p=>p.team===team?{...p,gk:p.active && p.id===id}:p)}));
+  const toggle=id=>change(x=>({...x, roster:x.roster.map(p=>p.id===id?{...p,active:!p.active,gk:false}:p)}));
+  const reset=(full)=>{
+    if(!confirm(full ? '이번 라운드의 시간과 득점·도움 기록을 취소하고 현재 명단을 다시 불러올까요?' : '이번 라운드의 득점과 도움만 모두 취소할까요?')) return;
+    return commit({...state, live: full ? ccPitchInit(ctx,pool,date,friendly,teams,state,[raw.teamA,raw.teamB]) : {...raw,events:[]}},'초기화 완료',true);
+  };
+  const demoSwitch=()=>{
+    if (demo && !confirm('기기 내 연습 기록을 지우고 공유 전광판으로 돌아갈까요?')) return;
+    setDemo(demo ? null : ccPitchEmpty()); setPicker(null); setSwap({});setNow(Date.now());
+  };
+  return <div className="space-y-4">
+    <div className="cc-box">
+      <div className="cc-row">
+        <input type="date" aria-label="전광판 날짜" value={date} className="cc-input" onChange={e=>{if(e.target.value && (!demo||confirm('연습을 종료하고 날짜를 변경할까요?')))ctx.setSelectedDate(e.target.value);}}/>
+        <button className="cc-btn2" onClick={demoSwitch}>{demo?'공유 화면으로':'연습 모드'}</button>
+        {!demo && <button className="cc-btn2" onClick={()=>setFriendlyInfo(!friendlyInfo)}>친선전 설정</button>}
+      </div>
+      <p aria-live="polite" className="cc-note">{busy?'저장 중…':flash || (demo?'연습 중 · 탭 이동 시 사라지며 실제 기록에는 반영되지 않아요.':canEdit?'다른 기기에도 공유돼요. 중복 기록을 피하려면 한 명이 전광판을 조작해주세요.':'기록 담당자가 저장한 전광판을 보는 중입니다. 연습 모드에서 직접 조작할 수 있어요.')}</p>
+      {!demo && !!board.pendingImport && <p className="cc-note">이 기기에만 남은 이전 기록입니다. {ctx.canRecord && <button className="cc-btn2" onClick={()=>board.save(state)}>기존 기록 공유</button>}</p>}
+    </div>
+    {mismatched && canEdit && <p className="cc-box">팀 또는 신청 명단이 바뀌었습니다. {staged?'이번 라운드에는 기존 출전 명단을 유지하고 다음 라운드부터 다시 불러옵니다.':'시작 전에 명단을 다시 읽어주세요.'}</p>}
+    {!demo && friendlyInfo && <CCFriendly ctx={ctx} pool={pool}/>}
+    <div className="rounded-3xl p-4 sm:p-7 shadow-xl text-white text-center" style={{background:'linear-gradient(130deg,#101e32,#102239 56%,#20214b)'}}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-300">
+        <span>{demo?'연습':friendly?'친선전':'LIVE'} · {rounds.length+1}R</span>
+        {canEdit && !demo && <button disabled={busy} onClick={()=>setLinked(!linked)} className={'rounded-full px-3 py-2 '+(linked?'bg-emerald-400/15 text-emerald-200':'bg-white/10')}>{linked?'개인 기록 연동 중':'개인 기록 연동 꺼짐'}</button>}
+      </div>
+      <div className="my-3 tabular-nums text-6xl sm:text-8xl font-black tracking-tight text-amber-300">{formatTime(Math.max(0,Math.ceil((live.span-live.elapsed)/1000)))}</div>
+      {canEdit && <fieldset disabled={busy} className="flex items-center justify-center flex-wrap gap-2 mb-5 text-xs font-bold">
+        {!staged && [-1,1,15].map(m=><button className="p-2 rounded-xl bg-white/10" key={m} onClick={()=>changeSpan(m===15?900000:live.span+m*60000)}>{m===15?'15분 설정':m===1?'+1분':'−1분'}</button>)}
+        <button className="px-5 py-2.5 rounded-xl bg-amber-300 text-slate-950" onClick={()=>change(x=>({...x,started:x.started?0:Date.now()}))} disabled={live.elapsed>=live.span || (!staged && mismatched)}>{active?'일시정지':live.elapsed>=live.span?'시간 종료':live.elapsed?'계속하기':'타이머 시작'}</button>
+        {staged && <button className="p-2 rounded-xl bg-white/10" onClick={()=>change(x=>({...x,span:x.span+60000}))}>연장 1분</button>}
+      </fieldset>}
+      <div className="grid grid-cols-2 gap-3 text-center">
+        {[live.teamA,live.teamB].map((team,i)=>{
+          const goal=live.events.find(e=>e.teamNo===team && e.type!=='assist');
+          return <div key={team} className="min-w-0 rounded-2xl p-3" style={{background:color(team).hex+'4d',border:'1px solid '+color(team).dot}}>
+            {!friendly && canEdit && !staged && <select className="rounded-lg p-1 bg-slate-900 text-white mb-2 text-xs" value={team} disabled={busy} aria-label={i?'오른쪽 팀':'왼쪽 팀'} onChange={e=>drawPair(i?[live.teamA,Number(e.target.value)]:[Number(e.target.value),live.teamB])}>
+              {teams.map(n=><option key={n} value={n} disabled={n===(i?live.teamA:live.teamB)}>TEAM {n}</option>)}
+            </select>}
+            <p className="text-sm font-bold break-words">{label(team)} · {color(team).label}</p>
+            <div className="my-3 text-6xl sm:text-8xl font-black">{i?live.scoreB:live.scoreA}</div>
+            {canEdit && <div className="flex gap-2">
+              <button className="p-3 font-bold flex-1 rounded-xl bg-black/30 disabled:opacity-40" disabled={busy||!goal} onClick={()=>removeEvent(goal.id)} aria-label={label(team)+' 마지막 골 취소'}>−</button>
+              <button className="p-3 font-bold flex-1 rounded-xl bg-white text-slate-900" disabled={busy||(!staged && mismatched)} onClick={()=>live.roster.some(p=>p.team===team && p.active)?setPicker({team,scorer:'',assist:''}):score(team)} aria-label={label(team)+' 득점'}>+</button>
+            </div>}
+          </div>;
+        })}
+      </div>
+      {canEdit && <fieldset disabled={busy} className="mt-5 flex flex-wrap gap-2 justify-center items-center text-xs font-bold">
+        {!friendly&&!staged&&<button className="px-3 py-2 rounded-xl bg-white/10" onClick={()=>drawPair([live.teamB,live.teamA])}>좌우 교대</button>}
+        <button className="px-4 py-3 rounded-xl bg-teal-300 text-slate-950" onClick={closeRound}>{rounds.length+1}R 결과 저장 · 다음 라운드</button>
+        <button className="px-3 py-2 rounded-xl bg-white/10 disabled:opacity-40" disabled={!live.events.length} onClick={()=>removeEvent(live.events[0].id)}>직전 기록 취소</button>
+        {live.events.length>0 && <button className="px-3 py-2 rounded-xl bg-white/10" onClick={()=>reset(false)}>점수 초기화</button>}
+        <button className="px-3 py-2 rounded-xl bg-white/10" onClick={()=>reset(true)}>{staged?'라운드 초기화':'명단 다시 읽기'}</button>
+      </fieldset>}
+      {canEdit && <p className="text-xs text-slate-300 mt-3">시간을 시작해야 개인 출전 시간이 기록됩니다. 득점을 취소하면 연결된 개인 기록도 함께 취소돼요.</p>}
+    </div>
+    {!friendly && (canEdit || state.schedule.length>0) && <div className="cc-box">
+      <div className="cc-row">
+        <h3 className="cc-title">풀리그 대진표</h3>
+        {canEdit && <button className="cc-btn2" disabled={busy || staged} onClick={()=>{
+          const pairs=generateRoundRobinSchedule(teams);
+          if(pairs.length)drawPair(pairs[0],[...rounds.map(r=>[r.teamA,r.teamB]),...pairs]);
+        }}>다음 대진 자동 생성</button>}
+        {canEdit && state.schedule.length>0 && <button disabled={busy} className="cc-btn2" onClick={()=>commit({...state,schedule:[]})}>대진표 지우기</button>}
+      </div>
+      <div className="cc-row">{state.schedule.map((pair,i)=><button key={i} className={i===rounds.length?'cc-btn':'cc-btn2'} disabled={busy || staged || !canEdit || i<rounds.length} onClick={()=>{
+        const schedule=state.schedule.slice();
+        [schedule[i],schedule[rounds.length]]=[schedule[rounds.length],schedule[i]];
+        drawPair(pair,schedule);
+      }}>{i+1}R · {pair.join(' vs ')} {i<rounds.length?'✓':''}</button>)}</div>
+      {staged && canEdit && <p className="cc-note">타이머 시작 또는 득점 후에는 대진을 잠급니다. 라운드 저장 후 다음 대진을 변경할 수 있어요.</p>}
+    </div>}
+    {live.events.length>0 && <div className="cc-box">
+      <h3 className="cc-title">이번 라운드 · 득점과 도움</h3>
+      <CCPitchLog round={live} mutable={canEdit&&!busy} remove={removeEvent}/>
+    </div>}
+    <div className="grid gap-4 lg:grid-cols-2">
+      {[live.teamA,live.teamB].map(n=>{
+        if (friendly && n===2) return null;
+        const side=live.roster.filter(p=>p.team===n);
+        const field=side.filter(p=>p.active).sort((a,b)=>total(b)-total(a));
+        const bench=side.filter(p=>!p.active).sort((a,b)=>total(a)-total(b));
+        const currentGK=field.find(p=>p.gk);
+        const eligible=field.filter(p=>ctx.get('profile',p.id,{})?.keeper!=='불가' && !p.gk);
+        const nextGK=eligible.sort((a,b)=>Number(lastGK.has(a.id))-Number(lastGK.has(b.id)) || total(a,true)-total(b,true)
+          || Number(ctx.get('profile',b.id,{})?.keeper==='선호')-Number(ctx.get('profile',a.id,{})?.keeper==='선호'))[0];
+        const outgoing=field.find(p=>p.id===swap[n]?.outId) || field.find(p=>!p.gk) || field[0];
+        const incoming=bench.find(p=>p.id===swap[n]?.inId) || bench[0];
+        return <div className="cc-box min-w-0" key={n}>
+          <div className="cc-row">
+            <h3 className="cc-title"><span style={{color:color(n).dot}}>●</span> {label(n)} · {field.length}명 출전</h3>
+            {!friendly && !demo && canEdit && <button disabled={busy} className="cc-btn2" onClick={()=>board.cycle(n)}>{color(n).label} 조끼 변경</button>}
+          </div>
+          {!side.length ? <p className="cc-note">{friendly?'친선전 설정에서 참가 명단을 먼저 선택하세요.':'팀/기록에서 팀을 배정하세요.'} 명단이 바뀌면 전광판에서 명단을 다시 읽어주세요.</p> : <>
+            <p className="cc-note">시간은 이번 라운드 / 오늘 누적입니다. 첫 5명은 누적 출전 시간이 짧은 순서로 선발합니다.</p>
+            {canEdit && <fieldset disabled={busy} className="my-3 space-y-2">
+              {bench.length>0 && field.length>0 && <div className={'p-3 '+theme.subcard}>
+                <p className="text-xs font-bold">추천 교체 · {outgoing.name} → {incoming.name}</p>
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <select className="cc-input" aria-label="교체 아웃" value={outgoing.id} onChange={e=>setSwap({...swap,[n]:{...swap[n],outId:e.target.value}})}>{field.map(p=><option key={p.id} value={p.id}>OUT · {p.name}</option>)}</select>
+                  <select className="cc-input" aria-label="교체 투입" value={incoming.id} onChange={e=>setSwap({...swap,[n]:{...swap[n],inId:e.target.value}})}>{bench.map(p=><option key={p.id} value={p.id}>IN · {p.name}</option>)}</select>
+                </div>
+                <button className="cc-btn mt-2 w-full" onClick={()=>{
+                  if(outgoing.gk && ctx.get('profile',incoming.id,{})?.keeper==='불가') return alert('다른 선수에게 골키퍼를 먼저 넘겨주세요.');
+                  sub(outgoing.id,incoming.id,n);
+                }}>두 선수 교체{outgoing.gk && ' · 골키퍼 인계'}</button>
+              </div>}
+              <div className="cc-row">
+                <select className="cc-input" aria-label={label(n)+' 골키퍼'} value={currentGK?.id || ''} onChange={e=>keeper(n,e.target.value)}>
+                  <option value="">GK 미지정</option>
+                  {field.map(p=><option key={p.id} value={p.id} disabled={ctx.get('profile',p.id,{})?.keeper==='불가'}>GK · {p.name}{lastGK.has(p.id)?' (직전 GK)':''}</option>)}
+                </select>
+                {nextGK && <button className="cc-btn2" onClick={()=>keeper(n,nextGK.id)}>추천 GK · {nextGK.name}{lastGK.has(nextGK.id)?' (연속)':''}</button>}
+              </div>
+              <p className="cc-note">GK 불가·현재 GK를 제외하고 직전 담당자와 누적 GK 시간이 많은 선수를 후순위로 추천합니다.</p>
+            </fieldset>}
+            {[...field,...bench].map(p=>{
+              const record=pool.find(r=>r.date===date && String(r.player_id)===p.id);
+              return <div key={p.id} className="border-t border-slate-400/20 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold">{p.name} <span className={p.active?'text-emerald-500':'text-slate-400'}>{p.gk?'GK':p.active?'출전':'휴식'}</span></p>
+                  <p className="text-xs font-semibold tabular-nums">{ccPitchFormat(p.ms)} / {ccPitchFormat(total(p))} · GK {ccPitchFormat(total(p,true))}</p>
+                  <p className="cc-note">이번 R {p.goals}골 {p.assists}도움 · 휴식 {ccPitchFormat(live.elapsed-p.ms)} {!demo && <>· 오늘 {record?.goals||0}골 {record?.assists||0}도움</>}</p>
+                </div>
+                {canEdit && <fieldset disabled={busy||(!staged && mismatched)} className="flex flex-wrap gap-1">
+                  {p.active && <><button className="cc-btn2" onClick={()=>score(n,p.id)}>+골</button>
+                    <button className="cc-btn2" onClick={()=>score(n,'',p.id,'assist')}>+도움</button></>}
+                  <button className="cc-btn2" onClick={()=>toggle(p.id)}>{p.active?'빼기':'투입'}</button>
+                </fieldset>}
+              </div>;
+            })}
+          </>}
+        </div>;
+      })}
+    </div>
+    {table.length>0 && <div className="cc-box">
+      <h3 className="cc-title">라운드 승점표</h3>
+      <p className="cc-note">승 3점 · 무 1점 · 패 0점, 동점 시 득실차와 다득점 순</p>
+      {table.map((t,i)=><div key={t.teamNo} className="text-sm flex flex-wrap justify-between py-2 border-b border-slate-400/15 gap-2"><b>{i+1}. {label(t.teamNo)}</b><span>{t.wins}승 {t.draws}무 {t.losses}패 · 득실 {t.gd} · <b>{t.points}점</b></span></div>)}
+    </div>}
+    {history.length>0 && <CCPitchTime rounds={rounds} canExport={ctx.canRecord && !demo} date={date}/>}
+    {rounds.length>0 && <div className="cc-box">
+      <h3 className="cc-title">라운드 기록</h3>
+      {rounds.map(r=><details key={r.id} className="text-sm py-2 border-b border-slate-400/15">
+        <summary className="cursor-pointer py-1 font-bold">{r.round}R · {label(r.teamA)} {r.scoreA} : {r.scoreB} {label(r.teamB)}</summary>
+        <CCPitchLog round={r} mutable={!r.legacy&&canEdit&&!busy} remove={id=>editRound(r,id)}/>
+        <div className="cc-note">{(r.roster||[]).filter(p=>p.seconds>0).map(p=>label(p.team)+' '+p.name+' '+formatTime(p.seconds)).join(' · ')||'출전 시간 기록 없음'}</div>
+        {canEdit && <button className="mt-2 text-rose-500 text-xs font-bold" disabled={busy} onClick={()=>editRound(r)}>이 라운드 삭제</button>}
+      </details>)}
+    </div>}
+    {picker && canEdit && <div className={theme.modalBackdrop+' z-[130]'}>
+      <div className={theme.modalSheet+' w-full max-w-md p-5 max-h-[90vh] overflow-auto'}>
+        <h3 className="cc-title">{label(picker.team)} 득점</h3>
+        <div className="space-y-3 overflow-auto py-3">
+          {['scorer','assist'].map(k=><label key={k} className="block font-bold text-sm">{k==='scorer'?'득점 선수':'도움 선수'}
+            <select className="cc-input w-full mt-1" value={picker[k]} onChange={e=>setPicker({...picker,[k]:e.target.value,...(k==='scorer'&&picker.assist===e.target.value?{assist:''}:{})})}>
+              <option value="">{k==='scorer'?'선수 선택':'도움 없음'}</option>
+              {live.roster.filter(p=>p.active && p.team===picker.team && (k==='scorer'||p.id!==picker.scorer)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>)}
+          <div className="cc-row">
+            <button className="cc-btn2" disabled={busy} onClick={()=>setPicker(null)}>닫기</button>
+            <button className="cc-btn2" disabled={busy} onClick={()=>score(picker.team)}>점수만 +1</button>
+            <button className="cc-btn" disabled={busy||!picker.scorer} onClick={()=>score(picker.team,picker.scorer,picker.assist)}>기록 저장</button>
+          </div>
+        </div>
+      </div>
+    </div>}
+  </div>;
+}
+const ccPitchPos = ['피보','아라','픽소','골레이로','올라운더'];
+function ccPitchFriendlyTable(ctx) {
+  const rows = [];
+  for (const {key,body} of ctx.list('friendly')) {
+    const rounds=ctx.get('board',key,{})?.rounds || [];
+    if (!rounds.length) continue;
+    const home=rounds.reduce((sum,r)=>sum+(r.teamA===1?r.scoreA:r.scoreB),0);
+    const away=rounds.reduce((sum,r)=>sum+(r.teamA===2?r.scoreA:r.scoreB),0);
+    rows.push({key,...body,home,away,total:rounds.length,result:home>away?'승':home<away?'패':'무'});
+  }
+  return rows.sort((a,b)=>b.key.localeCompare(a.key));
+}
+function ccPitchFriendlyImage(date, info, result) {
+  const c=document.createElement('canvas'); c.width=1080; c.height=1350;
+  const x=c.getContext('2d');
+  const gx=x.createLinearGradient(0,0,900,1200);
+  const home=getBibObj(info.homeColor,1),away=getBibObj(info.awayColor,2);
+  gx.addColorStop(0,'#091d30'); gx.addColorStop(1,'#102b3e'); x.fillStyle=gx;
+  x.fillRect(0,0,1080,1350);x.fillStyle=home.dot;x.fillRect(0,0,540,20);
+  x.fillStyle=away.dot;x.fillRect(540,0,540,20);
+  const text=(str,y,size,color='#f8fafc',cx=540,width=940)=>{
+    x.font='900 '+size+'px "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';x.fillStyle=color;x.textAlign='center';
+    x.fillText(String(str),cx,y,width);
+  };
+  text('CHONGCHONG FC    /    FRIENDLY',140,37,'#67e8f9');
+  text(result?'친선전 결과':'친선 경기',303,103);
+  text(date,398,49,'#a7bbd1');
+  x.strokeStyle='#36536c';x.lineWidth=3;x.strokeRect(70,488,940,524);
+  x.beginPath();x.moveTo(540,488);x.lineTo(540,1012);x.stroke();
+  x.beginPath();x.arc(540,750,137,0,Math.PI*2);x.stroke();
+  text('총총 FC',633,63,'#fff',309,403);text(info.name,633,63,'#fff',775,403);
+  text(result?result.home:'HOME',831,result?165:65,'#fff',309,414);
+  text(result?result.away:'AWAY',831,result?165:65,'#fff',775,414);
+  text(home.label,955,39,'#a7bbd1',309);text(away.label,955,39,'#a7bbd1',775);
+  text(result?result.total+'라운드 합산  ·  '+result.result:'함께 뛰는 친선전',1138,48,'#67e8f9');
+  text('총총 FC',1255,42);
+  const link=document.createElement('a');link.href=c.toDataURL('image/png');link.download='총총FC_친선전_'+date+'.png';link.click();
+}
+function CCFriendly({ctx,pool=ctx.pool}) {
+  const date=ctx.selectedDate;
+  const saved=ctx.get('friendly',date,null);
+  const board=ctx.get('board',date,{});
+  const frozen=board.rounds?.length>0 || !!(board.live?.started || board.live?.elapsed || board.live?.events?.length);
+  const [draft,setDraft]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [opponent,setOpponent]=useState('');
+  const [base,setBase]=useState(null);
+  const roster = pool.filter(r=>r.date===date).map(r=>ctx.players.find(p=>String(p.id)===String(r.player_id))).filter(Boolean);
+  const position=p=>ctx.get('profile',String(p.id),{})?.position || '올라운더';
+  const init=()=>saved || {name:'',homeColor:'blue',awayColor:'red',callups:roster.map(p=>String(p.id)),limits:{}};
+  const form=draft || init();
+  const picks=roster.filter(p=>form.callups.includes(String(p.id)));
+  const table=ccPitchFriendlyTable(ctx);
+  const viewed=opponent ? table.filter(r=>r.name===opponent) : table;
+  const now=table.find(r=>r.key===date);
+  const update=patch=>setDraft({...form,...patch});
+  const edit=()=>{setDraft(init());setBase(JSON.stringify(saved));};
+  const finish=async(remove=false)=>{
+    if (!date || busy || !ctx.canRecord || frozen) return;
+    if (JSON.stringify(saved)!==(base??JSON.stringify(saved))) return alert('다른 담당자가 변경했어요. 편집을 취소한 뒤 다시 열어주세요.');
+    if(!remove) {
+      if(!form.name.trim())return alert('상대 학교나 팀 이름을 입력하세요.');
+      if(form.homeColor===form.awayColor)return alert('다른 유니폼 색을 지정하세요.');
+      if(!picks.length)return alert('총총 참가자 중 최소 한 명을 선택하세요.');
+      for(const pos of ccPitchPos) {
+        const limit=Number(form.limits?.[pos] || 0);
+        if(!Number.isInteger(limit)||limit<0||limit>100) return alert('정원은 0~100 사이 정수로 설정하세요.');
+        if(limit && picks.filter(p=>position(p)===pos).length>limit)return alert(pos+' 선발 인원이 정원을 초과했어요.');
+      }
+    }
+    if(!confirm(remove?'친선전 설정을 삭제하고 자체 경기로 돌아갈까요?':'선발 명단과 상대 팀을 저장하고 친선전 모드로 설정할까요?'))return;
+    setBusy(true);
+    try {
+      if (board.live || board.schedule?.length) {
+        if (!await ctx.put('board',date,{...board,live:null,schedule:[]})) return;
+      }
+      const ok=remove ? await ctx.del('friendly',date) : await ctx.put('friendly',date,{...form,name:form.name.trim(),callups:picks.map(p=>String(p.id))});
+      if(ok){setDraft(null);setBase(null);}
+    } finally{setBusy(false);}
+  };
+  const download=()=>{
+    const lib=window.XLSX;
+    if(!lib) return alert('엑셀 모듈이 아직 준비되지 않았어요. 인터넷 연결을 확인하고 다시 시도해주세요.');
+    const wb=lib.utils.book_new();
+    const list=saved.callups.map((id,i)=>{
+      const p=ctx.players.find(p=>String(p.id)===id);
+      const item=pool.find(r=>r.date===date&&String(r.player_id)===id);
+      return {'순번':i+1,'경기일':date,'상대':saved.name,'성명':p?.name || '이전 회원','성별':p?.gender||'','포지션':p?position(p):'','신청 상태':item?'참가':'명단 재확인'};
+    });
+    const sheet=lib.utils.json_to_sheet(list); sheet['!cols']=[8,16,26,16,10,16,18].map(wch=>({wch}));
+    lib.utils.book_append_sheet(wb,sheet,'친선전 명단');lib.writeFile(wb,'총총FC_친선전_명단_'+date+'.xlsx');
+  };
+  return <div className="cc-box">
+    <div className="cc-row">
+      <h3 className="cc-title">외부 친선전</h3>
+      {ctx.canRecord && !draft && !frozen && <button className="cc-btn2" onClick={edit}>{saved?'선발 명단 수정':'친선전 등록'}</button>}
+      {saved && !draft && <><button className="cc-btn2" onClick={()=>ccPitchFriendlyImage(date,saved,now)}>{now?'결과':'경기 안내'} 카드 PNG</button>
+        {ctx.canRecord && <button className="cc-btn2" onClick={download}>명단 엑셀</button>}</>}
+    </div>
+    {saved && !draft && <>
+      <p className="font-bold">총총 FC ({getBibObj(saved.homeColor,1).label}) {now?now.home+' : '+now.away:'vs'} {saved.name} ({getBibObj(saved.awayColor,2).label})</p>
+      <p className="cc-note">{picks.length}명 선발 · {picks.map(p=>p.name).join(', ')}{picks.length!==saved.callups.length && ' · 신청 변동 있음. 명단을 확인해주세요.'}</p>
+      <p className="cc-note">전광판에서 총총 선수 기록과 상대 득점을 입력하세요. 저장한 라운드의 점수를 합산합니다.</p>
+    </>}
+    {!saved && !draft && <p className="cc-note">선택한 날짜는 자체 경기입니다. 친선전으로 설정하면 총총 FC와 상대 팀의 경기로 전광판이 바뀝니다.</p>}
+    {frozen && ctx.canRecord && <p className="cc-note">기록이 시작된 날짜는 경기 유형과 선발 명단이 잠깁니다.</p>}
+    {draft && frozen && <button className="cc-btn2" onClick={()=>setDraft(null)}>편집 닫기</button>}
+    {draft && ctx.canRecord && <fieldset disabled={busy || frozen} className="space-y-3">
+      <label className="block text-sm font-bold">상대 팀<input className="cc-input w-full" value={form.name} maxLength={60} placeholder="OO대학교" onChange={e=>update({name:e.target.value})}/></label>
+      <div className="grid grid-cols-2 gap-2">
+        {['homeColor','awayColor'].map(k=><label className="text-xs font-semibold" key={k}>{k==='homeColor'?'총총 유니폼':'상대 유니폼'}
+          <select className="cc-input w-full" value={form[k]} onChange={e=>update({[k]:e.target.value})}>{BIB_COLORS.map(b=><option value={b.id} key={b.id}>{b.label}</option>)}</select></label>)}
+      </div>
+      <p className="cc-note">참석 신청자 중 선발할 인원을 정하세요. 각 포지션의 정원 0은 제한 없음입니다. 선발 명단은 투표와 별도로 관리하며 전광판의 기존 대진표는 초기화됩니다.</p>
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+        {ccPitchPos.map(pos=><label className="text-xs font-bold" key={pos}>{pos} · {picks.filter(p=>position(p)===pos).length}명
+          <input type="number" min="0" max="100" className="cc-input w-full" value={form.limits?.[pos]??0} onChange={e=>update({limits:{...form.limits,[pos]:e.target.value}})}/></label>)}
+      </div>
+      <div className="cc-row"><b className="text-sm">선발 {picks.length}명</b>
+        <button className="cc-btn2" onClick={()=>update({callups:roster.map(p=>String(p.id))})}>전체 선택</button>
+        <button className="cc-btn2" onClick={()=>update({callups:[]})}>전체 해제</button></div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {roster.map(p=>{
+          const id=String(p.id);
+          return <label className="text-sm py-1" key={id}><input type="checkbox" checked={form.callups.includes(id)} onChange={e=>update({callups:e.target.checked?[...form.callups,id]:form.callups.filter(k=>k!==id)})}/> {p.name} · {position(p)}</label>;
+        })}
+      </div>
+      {!roster.length && <p className="cc-note">먼저 이 날짜에 경기 일정을 등록하고 투표를 받아주세요.</p>}
+      <div className="cc-row"><button className="cc-btn" onClick={()=>finish(false)}>저장</button>
+        <button className="cc-btn2" onClick={()=>setDraft(null)}>취소</button>
+        {saved && <button className="cc-btn2" onClick={()=>finish(true)}>자체 경기로 전환</button>}</div>
+    </fieldset>}
+    {table.length>0 && <div className="border-t border-slate-400/20 mt-3 pt-3">
+      <div className="cc-row">
+        <select aria-label="상대 학교별 전적" className="cc-input" value={opponent} onChange={e=>setOpponent(e.target.value)}>
+          <option value="">전체 상대 전적</option>{[...new Set(table.map(r=>r.name))].map(name=><option key={name}>{name}</option>)}
+        </select>
+        <b className="text-sm">{['승','무','패'].map(w=>viewed.filter(r=>r.result===w).length+w).join(' ')} · 승률 {(viewed.filter(r=>r.result==='승').length*100/Math.max(1,viewed.length)).toFixed(1)}%</b>
+      </div>
+      <p className="cc-note">저장된 라운드의 날짜별 합계 · 득점 {viewed.reduce((n,r)=>n+r.home,0)} / 실점 {viewed.reduce((n,r)=>n+r.away,0)}</p>
+      {viewed.map(r=><button className="py-2 block text-sm font-semibold text-left" key={r.key} onClick={()=>ctx.setSelectedDate(r.key)}>{r.key} · {r.name} · {r.home} : {r.away} ({r.result})</button>)}
+    </div>}
+  </div>;
+}
+function ccPitchResults(documents, id) {
+  const all = documents.flatMap(({key,body})=>(body.rounds||[]).map(r=>({...r,date:key})))
+    .sort((a,b)=>a.date.localeCompare(b.date)||a.round-b.round);
+  const partners=new Map(), rivals=new Map();
+  let wins=0, draws=0, losses=0, streak=0, best=0, seconds=0,gk=0, goals=0, assists=0, gd=0;
+  const results=[];
+  for(const round of all){
+    const roster=(round.roster||[]).filter(p=>p.seconds>0);
+    const own=roster.find(p=>p.id===id);
+    if(!own)continue;
+    seconds+=own.seconds;gk+=own.gkSeconds;goals+=own.goals;assists+=own.assists;
+    const diff=(round.scoreA-round.scoreB)*(own.team===round.teamA ? 1:-1);
+    gd+=diff;
+    if(diff>0){wins++;streak++;best=Math.max(streak,best);}
+    else{streak=0;if(diff===0)draws++;else losses++;}
+    results.push({date:round.date,round:round.round,seconds:own.seconds,diff});
+    for(const p of roster){
+      if(p.id===id)continue;
+      const peers=p.team===own.team ? partners : rivals;
+      const row=peers.get(p.id)||{id:p.id,name:p.name,games:0,wins:0,losses:0};
+      row.games++; if(diff>0)row.wins++;if(diff<0)row.losses++;
+      peers.set(p.id,row);
+    }
+  }
+  const rank=(rows,key)=>[...rows.values()].sort((a,b)=>b[key]/b.games-a[key]/a.games || b.games-a.games);
+  return {wins,draws,losses,gd,best,seconds,gk,goals,assists,results,partners:rank(partners,'wins'),rivals:rank(rivals,'losses')};
+}
+function CCPitch({ctx,pool=ctx.pool}) {
+  const [pid,setPid]=useState('');
+  const [scope,setScope]=useState('');
+  const [minimum,setMinimum]=useState(2);
+  const documents=ctx.list('board');
+  const filtered=documents.filter(r=>scope==='' || (scope==='friendly' ? !!ctx.get('friendly',r.key,null):scope==='day' ? r.key===ctx.selectedDate : !ctx.get('friendly',r.key,null)));
+  const members=ctx.players.slice().sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+  const who=pid || String(ctx.me?.id || members[0]?.id || '');
+  const s=ccPitchResults(filtered,who);
+  const count=s.results.length;
+  const per10=n=>(n*600/Math.max(1,s.seconds)).toFixed(2);
+  return <div className="space-y-4">
+    <div className="cc-box">
+      <div className="cc-row">
+        <input type="date" className="cc-input" aria-label="경기 날짜" value={ctx.selectedDate} onChange={e=>e.target.value&&ctx.setSelectedDate(e.target.value)}/>
+        <button className="cc-btn" onClick={()=>ctx.navigate('live_board')}>전광판 열기</button>
+      </div>
+    </div>
+    <CCFriendly key={ctx.selectedDate} ctx={ctx} pool={pool}/>
+    <div className="cc-box">
+      <div className="cc-row">
+        <h3 className="cc-title">선수별 라운드 분석</h3>
+        <select className="cc-input" aria-label="분석할 선수" value={who} onChange={e=>setPid(e.target.value)}>{members.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select className="cc-input" aria-label="경기 범위" value={scope} onChange={e=>setScope(e.target.value)}>
+          <option value="">전체 경기</option><option value="day">선택한 날짜</option><option value="internal">자체 경기</option><option value="friendly">친선전</option>
+        </select>
+      </div>
+      <p className="cc-note">타이머로 출전 시간이 기록된 라운드만 집계해요. 득실은 출전한 라운드 전체 점수 기준이고 개인 기록은 전광판에 지정한 득점·도움만 포함합니다.</p>
+      {count?<><div className="grid grid-cols-2 md:grid-cols-3 gap-2 mt-3">
+        {[['승률 · '+count+'R',(s.wins*100/count).toFixed(1)+'%'],['승무패',s.wins+'승 '+s.draws+'무 '+s.losses+'패'],['최다 연승 · 득실차',s.best+'승 · '+(s.gd>0?'+':'')+s.gd],['출전 / GK (분:초)',formatTime(s.seconds)+' / '+formatTime(s.gk)],['10분당 득점',per10(s.goals)],['10분당 도움',per10(s.assists)]].map(([title,value])=><div key={title} className={getTheme(ctx.darkMode).subcard+' p-3'}><span className="cc-note">{title}</span><p className="font-extrabold tabular-nums text-sm sm:text-lg">{value}</p></div>)}
+      </div>
+      <div className="cc-row mt-4">
+        <select className="cc-input" aria-label="조합 최소 경기 수" value={minimum} onChange={e=>setMinimum(Number(e.target.value))}>{[1,2,3,5,10].map(n=><option key={n} value={n}>{n}라운드 이상</option>)}</select>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3 mt-3">
+        {[[s.partners,'함께할 때의 승률','wins'],[s.rivals,'상대로 만났을 때의 패율','losses']].map(([list,title,key])=><div key={key}>
+          <h4 className="font-bold text-sm">{title}</h4>
+          {!list.some(p=>p.games>=minimum) && <p className="cc-note">이 조건에 맞는 조합이 없습니다.</p>}
+          {list.filter(p=>p.games>=minimum).slice(0,5).map(p=><div key={p.id} className="flex flex-wrap justify-between py-2 text-sm">
+            <span>{p.name} · {p.games}R</span><b>{(p[key]*100/p.games).toFixed(1)}%</b></div>)}
+        </div>)}
+      </div></>:<p className="cc-note">이 선수의 출전 시간이 저장된 라운드가 없습니다.</p>}
+    </div>
+  </div>;
+}
+function CCPitchTime({rounds,canExport,date}) {
+  const rows = new Map();
+  const detail = [];
+  for (const r of rounds) for (const p of r.roster || []) {
+    const row = rows.get(p.id) || {id:p.id, name:p.name, played:0, seconds:0, keeper:0, goals:0, assists:0};
+    if (p.seconds > 0) row.played++;
+    row.seconds+=p.seconds; row.keeper+=p.gkSeconds;
+    row.goals+=p.goals;row.assists+=p.assists;
+    rows.set(p.id,row);
+    detail.push({'경기 날짜':date,'라운드':r.round,'팀':p.team,'이름':p.name,'출전(초)':p.seconds,'GK(초)':p.gkSeconds,
+      '휴식(초)':Math.max(0,r.duration-p.seconds),'골':p.goals,'도움':p.assists});
+  }
+  const summary = [...rows.values()].sort((a,b)=>a.seconds-b.seconds || a.name.localeCompare(b.name,'ko'));
+  const download=()=>{
+    const lib=window.XLSX;
+    if(!lib)return alert('엑셀 모듈을 불러오지 못했어요. 인터넷 연결을 확인해주세요.');
+    const wb=lib.utils.book_new();
+    const totals=summary.map(p=>({'이름':p.name,'출전 라운드':p.played,'출전(초)':p.seconds,'GK(초)':p.keeper,'골':p.goals,'도움':p.assists,
+      '10분당 골':p.seconds ? Number((600*p.goals/p.seconds).toFixed(2)) : null,
+      '10분당 도움':p.seconds ? Number((600*p.assists/p.seconds).toFixed(2)) : null}));
+    for (const [name,items] of [['당일 합계',totals],['라운드별 시간',detail]]) {
+      const ws=lib.utils.json_to_sheet(items);
+      ws['!cols']=Object.keys(items[0]).map(()=>({wch:16}));
+      lib.utils.book_append_sheet(wb,ws,name);
+    }
+    lib.writeFile(wb,'총총FC_출전시간_'+date+'.xlsx');
+  };
+  return <details className="cc-box">
+    <summary className="cc-title">오늘의 출전 시간 · {summary.length}명</summary>
+    <p className="cc-note">저장한 라운드의 전광판 기록 기준 · 출전 시간이 짧은 순서입니다.</p>
+    {canExport && <button className="cc-btn2 my-2" onClick={download}>라운드별 시간 엑셀</button>}
+    {summary.map(p=><div key={p.id} className="flex gap-2 flex-wrap justify-between py-2 border-t border-slate-400/15 text-xs tabular-nums">
+      <b>{p.name} · {p.played}R</b><span>{formatTime(p.seconds)} · GK {formatTime(p.keeper)}</span>
+      <span>{p.goals}골 {p.assists}도움</span>
+    </div>)}
+  </details>;
+}
+
+// 총총 FC · 경기별 투표와 선수 리포트. 공개 결과에는 투표자 식별 정보를 사용하지 않습니다.
+const CC_AWARD_LABELS = {
+  mom: '오늘의 MOM', defense: '철벽 수비상', team: '팀워크상',
+  goals: '득점왕', assists: '도움왕', growth: '성장상'
+};
+const CC_BALLOT_TYPES = ['mom', 'defense', 'team'];
+const ccAwardEnd = schedule => {
+  const time = Date.parse(schedule?.cc_completed_at || '');
+  return Number.isFinite(time) ? time + 86400000 : 0;
+};
+const ccAwardTime = time => new Date(time).toLocaleString('ko-KR', {
+  timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
+});
+const ccAwardId = id => String(id ?? '');
+const ccAwardNumber = n => Number.isFinite(Number(n)) ? Number(n) : 0;
+const ccAwardPoints = r => ccAwardNumber(r?.goals) + ccAwardNumber(r?.assists);
+const ccAwardName = (ctx, id) => ctx.players.find(p => ccAwardId(p.id) === ccAwardId(id))?.name || '이전 회원';
+const ccAwardCount = rows => {
+  const counts = new Map();
+  for (const item of rows) if (item) counts.set(item, (counts.get(item) || 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+};
+
+// 개인의 직전 출전 대비 공격포인트 증가분을 계산하고 동률 수상자를 모두 보존합니다.
+function ccAwardIndex(ctx, now) {
+  const latest = new Map();
+  const events = new Map();
+  const byDate = new Map();
+  for (const s of ctx.schedules) {
+    if (!s.is_completed) continue;
+    byDate.set(s.date, s);
+    events.set(s.date, {});
+  }
+  const consider = (date, type, id, value) => {
+    const bucket = events.get(date);
+    const n = ccAwardNumber(value);
+    if (!bucket || n <= 0) return;
+    if (!bucket[type] || n > bucket[type].value) bucket[type] = { value: n, ids: [] };
+    const group = bucket[type];
+    if (n === group.value && !group.ids.includes(ccAwardId(id))) group.ids.push(ccAwardId(id));
+  };
+  for (const r of [...ctx.completed].sort((a,b) => a.date.localeCompare(b.date))) {
+    const id = ccAwardId(r.player_id);
+    consider(r.date, 'goals', id, r.goals);
+    consider(r.date, 'assists', id, r.assists);
+    const prev = latest.get(id);
+    if (prev && prev.date !== r.date) consider(r.date, 'growth', id, ccAwardPoints(r) - ccAwardPoints(prev));
+    latest.set(id, r);
+  }
+  for (const row of ctx.results || []) {
+    const end = ccAwardEnd(byDate.get(row.date));
+    if (end && now >= end && CC_BALLOT_TYPES.includes(row.category)) {
+      consider(row.date, row.category, row.target_id, row.votes);
+    }
+  }
+  return events;
+}
+const ccMedalHistory = (index, id, prefix = '') => {
+  const history = [];
+  for (const [date, groups] of index) {
+    if (!date.startsWith(prefix)) continue;
+    for (const [type, entry] of Object.entries(groups)) {
+      if (entry.ids.includes(ccAwardId(id))) history.push({date, type, shared: entry.ids.length > 1});
+    }
+  }
+  return history.sort((a,b) => b.date.localeCompare(a.date));
+};
+function CCMedals({ctx, player}) {
+  if (!ctx || !player) return null;
+  const medals = ccMedalHistory(ccAwardIndex(ctx, Date.now()), player.id);
+  if (!medals.length) return null;
+  return (
+    <details className="rounded-2xl p-3 bg-amber-500/10 text-sm">
+      <summary className="cursor-pointer font-bold">🏅 수상 기록 {medals.length}회 · MOM {medals.filter(m => m.type === 'mom').length}회</summary>
+      <ul className="mt-2 max-h-40 overflow-y-auto space-y-1">
+        {medals.map(m => <li key={m.date + m.type}>{m.date} · {m.shared ? '공동 ' : ''}{CC_AWARD_LABELS[m.type]}</li>)}
+      </ul>
+    </details>
+  );
+}
+function CCBallot({ctx, schedule, now, groups}) {
+  const date = schedule.date;
+  const [choices, setChoices] = useState({});
+  const [pending, setPending] = useState('');
+  const [message, setMessage] = useState('');
+  const [saved, setSaved] = useState({});
+  const end = ccAwardEnd(schedule);
+  const open = end > now;
+  const attendees = new Set(ctx.completed.filter(r => r.date === date).map(r => ccAwardId(r.player_id)));
+  const mine = ccAwardId(ctx.me?.id);
+  const eligible = !!mine && attendees.has(mine);
+  const candidates = ctx.players.filter(p => attendees.has(ccAwardId(p.id)) && ccAwardId(p.id) !== mine)
+    .sort((a,b) => a.name.localeCompare(b.name,'ko'));
+  async function submit(type) {
+    const target = choices[type];
+    if (!eligible || !target || pending || saved[type] || !candidates.some(p => ccAwardId(p.id) === target)) return;
+    if (Date.now() >= end) { setMessage('투표가 마감됐어요. 결과를 새로고침해 주세요.'); return; }
+    if (!window.confirm(ccAwardName(ctx,target) + ' 선수에게 ' + CC_AWARD_LABELS[type] + ' 한 표를 보낼까요? 제출하면 바꿀 수 없어요.')) return;
+    setPending(type);
+    try {
+      if (await ctx.ballot(date,type,target)) {
+        setSaved(old => ({...old,[type]:target}));
+        setMessage(CC_AWARD_LABELS[type] + ' 투표를 저장했어요.');
+      } else setMessage('투표를 저장하지 못했어요. 마감 시각과 이미 제출한 표를 확인해 주세요.');
+    } catch { setMessage('연결을 확인한 뒤 새로고침해 주세요.'); }
+    finally { setPending(''); }
+  }
+  const draw = type => {
+    const entry = groups[type];
+    const label = type === 'goals' ? '골' : type === 'assists' ? '도움' : type === 'growth' ? '점' : '표';
+    return (
+      <div key={type} className="rounded-2xl p-4 bg-sky-500/10">
+        <p className="text-xs font-bold text-sky-600">{entry?.ids.length > 1 ? '공동 ' : ''}{CC_AWARD_LABELS[type]}</p>
+        <strong className="text-lg break-words">{entry ? entry.ids.map(id => ccAwardName(ctx,id)).join(' · ') : '수상자 없음'}</strong>
+        {entry && <p className="text-sm">{type === 'growth' ? '+' : ''}{entry.value}{label}{entry.ids.length > 1 ? '씩' : ''}</p>}
+      </div>
+    );
+  };
+  return (
+    <section className="space-y-4">
+      {open ? <>
+        <div className="rounded-2xl p-4 bg-blue-600 text-white">
+          <p className="font-black text-lg">{ccAwardTime(end)} 투표 마감</p>
+          <p className="text-sm">한국 시간 기준 · 경기 종료 후 24시간 동안 부문별 한 표씩 투표할 수 있어요. 결과는 마감 후 공개돼요.</p>
+        </div>
+        {!eligible ? <p className="cc-note">{ctx.me ? '실제 출석이 확인된 선수만 투표할 수 있어요.' : '간편 인증을 마친 실제 출전 선수가 투표할 수 있어요.'}</p>
+          : !candidates.length ? <p>본인 외에 투표할 수 있는 선수가 없어요.</p>
+          : <div className="cc-grid">{CC_BALLOT_TYPES.map(type => {
+            const pick = saved[type] || (ctx.mine || []).find(row => row.date === date && row.category === type)?.target_id;
+            return <div key={type} className="space-y-2 p-4 rounded-2xl bg-blue-500/10">
+              <h4 className="font-extrabold">{CC_AWARD_LABELS[type]}</h4>
+              <p className="cc-note">{{mom:'경기의 흐름을 바꾼 선수',defense:'커버와 압박으로 팀을 지킨 선수',team:'동료가 더 잘 뛰도록 도운 선수'}[type]}</p>
+              {pick != null ? <p className="font-bold text-emerald-600">✓ {ccAwardName(ctx,pick)} · 제출 완료</p> : <>
+                <select className="cc-input w-full" aria-label={CC_AWARD_LABELS[type] + ' 후보'} value={choices[type] || ''} disabled={!!pending} onChange={e => setChoices({...choices,[type]:e.target.value})}>
+                  <option value="">선수를 선택하세요</option>
+                  {candidates.map(p => <option value={ccAwardId(p.id)} key={p.id}>{p.name} · {p.group || '일반'}{candidates.some(q=>q.name === p.name && q.id !== p.id) ? ' · ' + ccAwardId(p.id).slice(-4) : ''}</option>)}
+                </select>
+                <button type="button" className="cc-btn w-full" disabled={!choices[type] || !!pending} onClick={() => submit(type)}>{pending === type ? '저장 중…' : '한 표 보내기'}</button>
+              </>}
+            </div>;
+          })}</div>}
+        <p className="cc-note">자기 자신에게 투표할 수 없어요. 결과에는 투표자의 이름이 표시되지 않아요.</p>
+        <p role="status" className="text-sm">{message}</p>
+      </> : end ? <>
+        <div className="cc-row"><h3 className="cc-title">선수들이 뽑은 수상자</h3><button className="cc-btn2" onClick={() => ctx.refresh()}>결과 새로고침</button></div>
+        <div className="cc-grid">{CC_BALLOT_TYPES.map(draw)}</div>
+      </> : <p className="cc-note">종료 시각이 기록되지 않은 기존 경기는 기록상만 표시해요.</p>}
+      <h3 className="cc-title">경기 기록으로 선정한 수상자</h3>
+      <div className="cc-grid">{['goals','assists','growth'].map(draw)}</div>
+      <p className="cc-note">성장상은 직전 출전보다 골과 도움의 합이 가장 많이 늘어난 선수에게 돌아가요. 공동 수상도 가능해요.</p>
+    </section>
+  );
+}
+
+// 실제 출석이 확정된 날짜로만 월말·시즌 지표를 다시 계산합니다.
+function ccReport(ctx, player, prefix, index) {
+  const id = ccAwardId(player.id);
+  const same = r => ccAwardId(r.player_id) === id;
+  const upto = d => d.slice(0,prefix.length) <= prefix;
+  const records = ctx.completed.filter(r => upto(r.date));
+  const schedules = ctx.schedules.filter(s => s.is_completed && upto(s.date));
+  const games = records.filter(r => same(r) && r.date.startsWith(prefix)).sort((a,b)=>a.date.localeCompare(b.date));
+  const dates = new Set(games.map(r=>r.date));
+  const goal = games.reduce((s,r)=>s+ccAwardNumber(r.goals),0);
+  const assist = games.reduce((s,r)=>s+ccAwardNumber(r.assists),0);
+  const rated = games.filter(r=>Number(r.performance_rating)>=1 && Number(r.performance_rating)<=5);
+  const rating = rated.length ? rated.reduce((s,r)=>s+Number(r.performance_rating),0)/rated.length : null;
+  const medals = ccMedalHistory(index,id,prefix);
+  const level = records.some(same) ? calculateDynamicLevel(player,records,schedules,ctx.players) : null;
+  const venueNames = schedules.filter(s=>dates.has(s.date)).map(s=>parseMatchLocation(s.location).mapQuery).filter(Boolean);
+  const partners = [];
+  let seconds = 0, tracked = 0;
+  const selfLevels = [];
+  for (const r of games) {
+    const rows = ctx.get('board',r.date,{})?.rounds || [];
+    const myRounds = rows.flatMap(a => (a.roster || []).filter(p=>ccAwardId(p.id)===id && Number(p.seconds)>0));
+    if (myRounds.length) { tracked++; seconds += myRounds.reduce((s,p)=>s+Number(p.seconds),0); }
+    if (Number(r.team)>0) {
+      records.filter(other=>other.date===r.date && !same(other) && Number(other.team)===Number(r.team)).forEach(other=>partners.push(ccAwardId(other.player_id)));
+    }
+    if (prefix.length===4) {
+      selfLevels.push(calculateDynamicLevel(player,records.filter(q=>q.date<=r.date),schedules.filter(s=>s.date<=r.date),ctx.players));
+    }
+  }
+  const topPartner = ccAwardCount(partners)[0];
+  const badgeEligible = new Set(['multigoal','hattrick','fourtrick','assist2','delivery','multiplay','dominator','scorer','legend','maestro','club1010','club2020','regular','ironman','halfhundred','partyfairy']);
+  const badgeCount = BADGE_DEFINITIONS.filter(b=>badgeEligible.has(b.id) && b.check(player,games,goal,assist,games.length,{})).length;
+  return {
+    games:dates.size,goal,assist,points:goal+assist,level,rating,rated:rated.length,tracked,
+    minutes:tracked ? Math.round(seconds/60) : null,
+    medals:medals.length,mom:medals.filter(m=>m.type==='mom').length,
+    peak:selfLevels.length?Math.max(...selfLevels):null,badges:badgeCount,
+    partner:topPartner ? ccAwardName(ctx,topPartner[0]) + ' · '+ topPartner[1]+'경기' : '기록 없음',
+    venue:ccAwardCount(venueNames)[0]?.[0] || '기록 없음'
+  };
+}
+function ccGrowthText(curr,prev) {
+  if (!curr.games) return '이 기간에 확정된 출전 기록이 없어요.';
+  const line = [curr.games+'경기에서 '+curr.goal+'골과 '+curr.assist+'도움을 기록했어요.'];
+  if (prev.games) {
+    const diff = curr.points/curr.games - prev.points/prev.games;
+    line.push(Math.abs(diff)<0.005 ? '경기당 공격포인트는 이전 기간과 같아요.' : '경기당 공격포인트가 이전 기간보다 '+Math.abs(diff).toFixed(2)+'점 '+(diff>0?'늘었어요.':'줄었어요.'));
+  }
+  if (curr.rating !== null && prev.rating !== null && curr.rating>prev.rating) line.push('평균 활약도도 '+(curr.rating-prev.rating).toFixed(2)+'점 올랐어요.');
+  if (curr.mom) line.push('동료들이 '+curr.mom+'번이나 오늘의 MOM으로 뽑아 줬어요.');
+  return line.join(' ');
+}
+function CCReportTable({data, previous, period, prevPeriod, annual}) {
+  const metrics = [
+    ['games','출전'], ['goal','골'], ['assist','도움'], ['points','공격포인트'], ['rating','평균 활약도',2],
+    ['level','자동 레벨',2], ['minutes','기록된 시간(분)'], ['mom','MOM 수상'],
+    ...(annual ? [['peak','최고 레벨',2],['badges','시즌 업적']] : [])
+  ];
+  const display = (x, dp) => x==null ? '—' : dp ? Number(x).toFixed(dp) : String(x);
+  return <>
+    <div className="rounded-2xl bg-blue-500/10 p-4 text-sm font-semibold leading-relaxed">{ccGrowthText(data,previous)}</div>
+    <div className="overflow-x-auto"><table className="w-full text-right text-sm whitespace-nowrap tabular-nums">
+      <thead><tr><th className="text-left p-2">항목</th><th className="p-2">{prevPeriod}</th><th className="p-2">{period}</th><th className="p-2">변화</th></tr></thead>
+      <tbody>{metrics.map(([key,name,dp])=>{
+        const a = data[key], b = previous[key];
+        const diff = a==null||b==null ? null : Number((a-b).toFixed(dp||0));
+        return <tr className="border-t border-slate-400/20" key={key}>
+          <td className="p-2 text-left">{name}</td><td className="p-2">{display(b,dp)}</td>
+          <td className="p-2 font-black">{display(a,dp)}</td>
+          <td className={'p-2 font-bold '+(diff>0?'text-emerald-600':diff<0?'text-amber-600':'')}>{diff>0?'+':''}{display(diff,dp)}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+    <p className="cc-note">평가는 입력된 {data.rated}경기, 시간은 라운드 시간 기록이 있는 {data.tracked}경기 기준이에요. 과거 레벨은 현재 기본 능력치와 해당 기간 말까지의 기록으로 재계산한 추정치예요.</p>
+  </>;
+}
+
+// 1080px 카드 · 외부 폰트나 이미지 요청 없이 기기에서 렌더링합니다.
+function ccDrawSeason(canvas, name, year, stats, previous, story) {
+  const w=1080, h=story?1920:1080;
+  canvas.width=w; canvas.height=h;
+  const g=canvas.getContext('2d');
+  const white='#f5f9ff', lime='#c4ff57', sub='#b1c4df';
+  const bg=g.createLinearGradient(0,0,w,h);
+  bg.addColorStop(0,'#0d326b'); bg.addColorStop(0.53,'#081f43'); bg.addColorStop(1,'#071327');
+  g.fillStyle=bg; g.fillRect(0,0,w,h);
+  const text=(value,x,y,size,color=white,weight=800,max=930,align='left')=>{
+    g.font=weight+' '+size+'px "Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+    g.textAlign=align; g.fillStyle=color;
+    let s=String(value);
+    if (g.measureText(s).width>max) {
+      const arr=Array.from(s);
+      while(arr.length && g.measureText(arr.join('')+'…').width>max) arr.pop();
+      s=arr.join('')+'…';
+    }
+    g.fillText(s,x,y);
+  };
+  const rule=y=>{g.fillStyle='rgba(200,230,255,0.23)';g.fillRect(72,y,936,2);};
+  const box=(x,y,bw,bh,r,fill)=>{drawRoundedRect(g,x,y,bw,bh,r);g.fillStyle=fill;g.fill();};
+  const top=story?155:72;
+  g.save(); g.translate(945,story?400:236); g.rotate(-0.35);
+  g.lineWidth=5; g.strokeStyle='rgba(157,211,255,0.17)';
+  g.strokeRect(-310,-480,620,960);
+  g.beginPath();g.moveTo(-310,0);g.lineTo(310,0);g.stroke();
+  g.beginPath();g.arc(0,0,141,0,Math.PI*2);g.stroke();
+  g.beginPath();g.arc(0,0,10,0,Math.PI*2);g.fillStyle=lime;g.fill();
+  g.restore();
+  text('CHONGCHONG FC',72,top,32,lime,900);
+  text('SEASON  /  '+year,1008,top,28,white,700,380,'right');
+  rule(top+33);
+  text(name,72,top+(story?180:130),story?99:78,white,900,785);
+  text(year+' 시즌 결산',76,top+(story?249:186),story?42:34,sub,700);
+  const y=story?502:314;
+  box(72,y,936,story?311:185,34,lime);
+  text('공격포인트',112,y+(story?78:55),story?36:30,'#112839',800);
+  text(stats.points,107,y+(story?251:144),story?156:90,'#071b31',900,510);
+  text(stats.goal+'골',965,y+(story?125:79),story?66:45,'#071b31',900,360,'right');
+  text(stats.assist+'도움',965,y+(story?215:140),story?66:45,'#071b31',900,360,'right');
+  const blocks=[['출전',stats.games+'경기'],['기록 시간',stats.minutes==null?'—':stats.minutes+'분'],
+    ['MOM',stats.mom+'회'],['최고 레벨',stats.peak==null?'—':stats.peak.toFixed(2)],
+    ['시즌 업적',stats.badges+'개'],['수상',stats.medals+'회']];
+  blocks.forEach(([label,val],i)=>{
+    const left=72+(i%3)*318;
+    const yy=story ? 844+Math.floor(i/3)*202 : 516+Math.floor(i/3)*124;
+    box(left,yy,300,story?183:110,22,'rgba(151,201,255,.12)');
+    text(label,left+24,yy+(story?57:38),story?32:25,sub,600);
+    text(val,left+24,yy+(story?136:86),story?54:39,white,850,254);
+  });
+  const line=story?1322:810;
+  const delta=stats.points-previous.points;
+  const lines=[
+    ['최다 한 팀',stats.partner],['최다 방문',stats.venue],
+    ['지난 시즌 비교',previous.games?'공격포인트 '+(delta>0?'+':'')+delta:'이전 출전 기록 없음']
+  ];
+  lines.forEach(([label,value],i)=>{
+    const yy=line+i*(story?108:56);
+    text(label,72,yy,story?35:27,sub,600,280);
+    text(value,1008,yy,story?40:30,white,800,640,'right');
+  });
+  rule(story?1610:960);
+  text('기록 시간은 '+stats.tracked+'경기 기준  ·  레벨은 현재 능력치로 재계산',72,story?1672:1007,story?27:23,sub,500);
+  if(story)text('총총 FC    /    SEASON WRAPPED',72,1754,34,lime,900);
+}
+
+function CCPlayerReport({ctx, player, index, annual}) {
+  const today = getTodayDateString();
+  const [month, setMonth] = useState('');
+  const [year, setYear] = useState('');
+  const [story,setStory] = useState(true);
+  const [mask,setMask] = useState(true);
+  const [hint,setHint] = useState('');
+  const latest = ctx.completed.filter(r=>ccAwardId(r.player_id)===ccAwardId(player.id)).map(r=>r.date).sort().pop() || today;
+  const period = annual ? (year || latest.slice(0,4)) : (month || latest.slice(0,7));
+  const years = [...new Set([today.slice(0,4), ...ctx.completed.map(r=>r.date.slice(0,4))])].sort().reverse();
+  const [y,m] = period.split('-').map(Number);
+  const prevPeriod = annual ? String(y-1) : m===1 ? String(y-1)+'-12' : y+'-'+String(m-1).padStart(2,'0');
+  const data = useMemo(()=>ccReport(ctx,player,period,index),[player,period,index,ctx.entries]);
+  const previous = useMemo(()=>ccReport(ctx,player,prevPeriod,index),[player,prevPeriod,index,ctx.entries]);
+  const canvas = React.useRef(null);
+  const privateName = mask ? '총총 FC 선수' : player.name;
+  const card = mask ? {...data,partner:data.partner==='기록 없음'?'기록 없음':'동료와 '+data.partner.split(' · ').pop()} : data;
+  const serialized=JSON.stringify([privateName,period,card,previous,story]);
+  useEffect(()=>{
+    if (canvas.current) ccDrawSeason(canvas.current,...JSON.parse(serialized));
+  }, [serialized, annual, data.games]);
+  const filename='총총FC_'+period+'_Wrapped.png';
+  const save = () => {
+    if (!canvas.current) return;
+    triggerCanvasDownload(canvas.current,filename);
+  };
+  async function share() {
+    if (!canvas.current) return;
+    setHint('');
+    try {
+      const b = await new Promise(resolve=>canvas.current.toBlob(resolve,'image/png'));
+      if(!b) throw new Error('empty');
+      const files=[new File([b],filename,{type:'image/png'})];
+      if(navigator.canShare?.({files})) await navigator.share({files,title:period+' 총총 FC 시즌 결산'});
+      else setHint('이 브라우저는 파일 공유를 지원하지 않아요. PNG를 저장해 공유하세요.');
+    } catch(err) {if(err.name!=='AbortError') setHint('공유할 수 없어요. PNG를 저장해 공유하세요.');}
+  }
+  return <section className="space-y-4">
+    <div className="cc-row">
+      {annual ? <select aria-label="시즌 선택" className="cc-input" value={period} onChange={e=>setYear(e.target.value)}>
+        {years.map(t=><option value={t} key={t}>{t} 시즌</option>)}
+      </select> : <label>기준 월 <input className="cc-input" type="month" value={period} max={today.slice(0,7)} onChange={e=>{if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value))setMonth(e.target.value);}}/></label>}
+    </div>
+    <div className={annual && data.games ? 'grid gap-5 md:grid-cols-2 items-start' : ''}>
+      {annual && data.games>0 && <div className="space-y-3 min-w-0">
+        <div className="cc-row">
+          <button className={story?'cc-btn':'cc-btn2'} aria-pressed={story} onClick={()=>setStory(true)}>스토리 9:16</button>
+          <button className={!story?'cc-btn':'cc-btn2'} aria-pressed={!story} onClick={()=>setStory(false)}>정사각형 1:1</button>
+        </div>
+        <canvas ref={canvas} aria-label="총총 FC 시즌 결산 미리보기" className="rounded-2xl mx-auto w-full max-w-sm" />
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mask} onChange={e=>setMask(e.target.checked)}/> 공유 이미지에서 내 이름과 동료 이름 가리기</label>
+        <div className="cc-row"><button className="cc-btn" onClick={save}>PNG 저장</button><button className="cc-btn2" onClick={share}>이미지 공유</button></div>
+        {hint && <p className="cc-note" role="status">{hint}</p>}
+      </div>}
+      <div className="space-y-3 min-w-0">
+        <h3 className="cc-title">{player.name} · {annual?'시즌 결산':'월간 성장 리포트'}</h3>
+        <CCReportTable data={data} previous={previous} period={period} prevPeriod={prevPeriod} annual={annual}/>
+        {annual && data.games>0 && <>
+          <p className="text-sm">가장 자주 같은 팀이 된 선수 · {data.partner}</p>
+          <p className="text-sm">가장 많이 찾은 구장 · {data.venue}</p>
+          <p className="cc-note">시즌 업적은 해당 연도의 출전, 골·도움, 활약도, 뒤풀이 기록으로 달성한 업적 수예요. 최고 레벨은 각 출전일 종료 시점의 추정치 중 가장 높은 값이에요.</p>
+        </>}
+      </div>
+    </div>
+  </section>;
+}
+
+// 알림은 선수 연결 계정과 현재 브라우저에 귀속됩니다. 앱이 닫힌 동안 백그라운드 푸시를 보내지 않습니다.
+const CC_FEED_KEYS = {notice:'긴급 공지',signup:'미신청·투표 마감',offer:'참가 상태',payment:'참가비',vote:'시상 투표',result:'수상 결과'};
+function ccAlertItems(ctx, now) {
+  const list = [];
+  const notice=ctx.get('notice','global',{});
+  const add=(type,id,title,body,date='',route='')=>list.push({type,id:type+'|'+id,title,body,date,route});
+  if(notice?.text) add('notice',String(notice.updatedAt)+'|'+notice.text.slice(0,100),'운영진 공지',notice.text,'','home');
+  if(!ctx.me) return list;
+  const id=ccAwardId(ctx.me.id);
+  const own=ctx.records.filter(r=>ccAwardId(r.player_id)===id);
+  const seenDays = new Set(ctx.completed.filter(r=>ccAwardId(r.player_id)===id).map(r=>r.date));
+  const dayTime=(day,clock,fallback) => Date.parse(day+'T'+String(clock || fallback).slice(0,5)+':00+09:00');
+  const result = ccAwardIndex(ctx,now);
+  for(const s of ctx.schedules) {
+    const d=s.date;
+    const r = own.find(a=>a.date===d);
+    if(s.is_completed) {
+      if (!seenDays.has(d)) continue;
+      const end = ccAwardEnd(s);
+      if (end > now) {
+        const remaining=CC_BALLOT_TYPES.filter(type=>!(ctx.mine || []).some(v=>v.date===d && v.category===type));
+        if (remaining.length && ctx.completed.some(t=>t.date===d && ccAwardId(t.player_id)!==id)) {
+          add('vote',d,d+' 경기 시상 투표',ccAwardTime(end)+' 마감 · 남은 '+remaining.length+'개 부문',d,'awards');
+        }
+      } else if (end && now-end < 14*86400000) {
+        const mine=ccMedalHistory(result,id,d).map(v=>CC_AWARD_LABELS[v.type]);
+        add('result',d,d+' 경기 시상 결과',mine.length?'축하해요! '+mine.join(' · ')+' 수상':'선수들이 뽑은 수상자를 확인해 보세요.',d,'awards');
+      }
+      continue;
+    }
+    if(dayTime(d,s.end_time,'23:59')<now)continue;
+    const {gender}=parseVoteSetting(s.vote_gender);
+    const deadline=Math.min(dayTime(s.deadline_date||d,s.deadline_time,'18:00'),dayTime(d,s.start_time,'20:00'));
+    const priorityEnd = s.cc_rules?.priority ? Date.parse(s.cc_rules.priority+'+09:00') : 0;
+    const profile=ctx.me.ccProfile || {};
+    const onBreak = (profile.restFrom && d>=profile.restFrom && (!profile.restTo || d<=profile.restTo)) || profile.breaks?.some(x=>d>=x.from && d<=x.to);
+    const limit = Date.parse(r?.cc_offer_until || '');
+    const unpaid=ctx.me.group!=='스타즈' && !r?.is_paid;
+    if(!r && !onBreak && (!profile.join || d>=profile.join) &&
+        (gender==='all'||gender===ctx.me.gender) && deadline>now &&
+        (ctx.me.group==='스타즈'||!priorityEnd||now>=priorityEnd) &&
+        (ctx.me.group!=='게스트'||(!s.cc_rules?.noGuests && ctx.me.payment_date===d))){
+      const soon=deadline-now<=24*3600000;
+      add('signup',d+'|'+deadline+'|'+soon,d+(soon?' 투표 마감 임박':' 경기 참가 신청'),ccAwardTime(deadline)+'까지 신청할 수 있어요.',d,'signup');
+    } else if (r?.cc_status==='offered'){
+      if(limit && limit<=now) add('offer',d+'|expired|'+limit,d+' 입금 기한 종료','참가 상태를 다시 확인해 주세요.',d,'signup');
+      else add('offer',d+'|open|'+limit,d+' 참가 신청 접수',limit?ccAwardTime(limit)+'까지 입금 후 운영진의 확인을 받아 주세요.':'입금 확인이 필요해요.',d,'signup');
+    } else if(r?.cc_status==='expired'){
+      add('offer',d+'|expired',d+' 입금 기한 종료','기한이 지나 참가 신청이 만료됐어요. 다시 신청할 수 있는지 확인해 주세요.',d,'signup');
+    } else if (r?.cc_status==='booked'){
+      if(unpaid) add('payment',d+'|due',d+' 참가비 확인 전','이미 입금했다면 운영진의 확인을 기다려 주세요.',d,'signup');
+      else add('offer',d+'|confirmed',d+' 경기 참가 확정','경기 시간과 장소를 확인하세요.',d,'signup');
+    }
+  }
+  return list;
+}
+function ccGetInboxState(key) {
+  try {
+    const state = JSON.parse(localStorage.getItem(key) || '{}');
+    return {key,prefs:state.prefs || {},read:Array.isArray(state.read)?state.read:[],sent:Array.isArray(state.sent)?state.sent:[]};
+  } catch {return {key,prefs:{},read:[],sent:[]};}
+}
+function useCCFeed(ctx, sendAlerts) {
+  const [now,setNow]=useState(Date.now);
+  const key = 'chong2_alerts_'+(ctx.me ? 'member_'+ctx.me.id : 'public');
+  const [state, setState] = useState({key:'',prefs:{},read:[],sent:[]});
+  const [notice,setNotice] = useState('');
+  useEffect(()=>{
+    const read=(e)=>{
+      if(e?.type==='storage' && e.key!==key) return;
+      if(e?.type==='cc-inbox' && e.detail?.key!==key) return;
+      setState(e?.type==='cc-inbox'?e.detail:ccGetInboxState(key));
+    };
+    read();
+    const timer=window.setInterval(()=>setNow(Date.now()),20000);
+    window.addEventListener('storage',read); window.addEventListener('cc-inbox',read);
+    return ()=>{clearInterval(timer);window.removeEventListener('storage',read);window.removeEventListener('cc-inbox',read);};
+  },[key]);
+  const save=(patch)=>{
+    const next={...state,...patch,key};
+    try {localStorage.setItem(key,JSON.stringify(next));} catch {setNotice('이 기기에서는 탭을 닫으면 설정이 사라져요.');}
+    window.dispatchEvent(new CustomEvent('cc-inbox',{detail:next}));
+  };
+  const prefs=state.key===key?state.prefs:{};
+  const alerts = useMemo(()=>ccAlertItems(ctx,now),[ctx.me,ctx.players,ctx.schedules,ctx.records,ctx.completed,ctx.entries,ctx.results,ctx.mine,now]);
+  const list=state.key===key?alerts.filter(a=>prefs[a.type]!==false):[];
+  const unread=list.filter(a=>!state.read.includes(a.id));
+  const ids=unread.filter(a=>!state.sent.includes(a.id));
+  useEffect(()=>{
+    if(!sendAlerts || !prefs.browser || !ids.length || !window.Notification || window.Notification.permission!=='granted')return;
+    try {
+      const n=new window.Notification('총총 FC · 새 알림 '+ids.length+'건',{body:ids[0].title,tag:'chong2-feed'});
+      n.onclick=()=>{window.focus();n.close();};
+      save({sent:[...state.sent,...ids.map(a=>a.id)].slice(-150)});
+    } catch {save({prefs:{...prefs,browser:false}});setNotice('이 기기에서는 앱 내 알림만 사용할 수 있어요.');}
+  });
+  const mark=items=>save({read:[...new Set([...state.read,...items.map(a=>a.id)])].slice(-150)});
+  const toggle=async(type,on)=>{
+    setNotice('');
+    if(type==='browser' && on) {
+      try {
+        if(!window.Notification || (await window.Notification.requestPermission())!=='granted'){
+          setNotice('브라우저 알림을 허용해야 사용 가능해요. 앱 내 알림은 계속 확인할 수 있어요.'); return;
+        }
+        const sample=new window.Notification('총총 FC',{body:'홈페이지가 열려 있는 동안 새 알림이 도착해요.',tag:'chong2-test'});
+        window.setTimeout(()=>sample.close(),3500);
+      } catch {setNotice('이 브라우저에서는 앱 내 알림만 사용할 수 있어요.');return;}
+    }
+    save({prefs:{...prefs,[type]:on},...(type==='browser'&&on ? {sent:list.map(a=>a.id)}:{})});
+  };
+  return {prefs,list,unread,toggle,mark,notice};
+}
+function CCInboxPanel({ctx,feed,onOpen}) {
+  const {list,unread,prefs,mark,toggle,notice}=feed;
+  return <section className="space-y-3">
+    <div className="cc-row"><h3 className="cc-title">알림함 · 읽지 않음 {unread.length}건</h3>
+      <button className="cc-btn2" disabled={!unread.length} onClick={()=>mark(unread)}>모두 읽음</button>
+    </div>
+    {!ctx.me && <p className="cc-note">선수 간편 인증을 마치면 남은 투표, 참가 신청, 입금 확인과 수상 소식도 받아볼 수 있어요.</p>}
+    {!list.length && <p className="cc-note">지금 확인할 새 소식이 없어요.</p>}
+    {list.map(a=><article key={a.id} className={'p-3 rounded-2xl '+(unread.includes(a)?'bg-blue-500/10':'bg-slate-500/10')}>
+      <div className="cc-row">
+        <strong className="text-sm">{unread.includes(a) && <span className="text-blue-500">● </span>}{a.title}</strong>
+        <button className="cc-btn2" onClick={()=>{mark([a]);onOpen(a);}}>{a.route==='home'?'공지 보기':a.route==='signup'?'참가 확인':'보러 가기'}</button>
+      </div>
+      <p className="text-sm whitespace-pre-line break-words">{a.body}</p>
+    </article>)}
+    <details className="rounded-2xl p-3 border border-slate-400/30">
+      <summary className="cursor-pointer font-bold text-sm">내 알림 설정</summary>
+      <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 text-sm my-4">
+        {Object.entries(CC_FEED_KEYS).map(([key,label])=><label className="flex items-center gap-2" key={key}>
+          <input type="checkbox" checked={prefs[key]!==false} onChange={e=>toggle(key,e.target.checked)}/>{label}
+        </label>)}
+      </div>
+      <label className="flex gap-2 items-center text-sm font-semibold"><input type="checkbox" checked={!!prefs.browser} onChange={e=>toggle('browser',e.target.checked)}/>이 기기에서 브라우저 알림 받기</label>
+      <p className="cc-note">알림은 이 홈페이지가 열려 있는 동안 지원하는 브라우저에서만 표시돼요. 읽음 상태와 수신 설정은 지금 쓰는 브라우저에 저장해요.</p>
+    </details>
+    {notice && <p role="status" className="cc-note">{notice}</p>}
+  </section>;
+}
+function CCAlertStrip({ctx}) {
+  const [expanded,setExpanded]=useState(false);
+  const feed=useCCFeed(ctx,true);
+  const open=a=>{
+    setExpanded(false);
+    if(a.route==='home') ctx.navigate('dashboard');
+    if(a.route==='signup') ctx.openVote(a.date);
+    if(a.route==='awards') {
+      ctx.setSelectedDate(a.date);
+      ctx.navigate('awards');
+      window.dispatchEvent(new CustomEvent('cc-show-vote',{detail:a.date}));
+    }
+  };
+  if(!expanded && !feed.unread.length && !feed.notice) return null;
+  return <div className="mb-3">
+    <button className="cc-btn2" type="button" onClick={()=>setExpanded(!expanded)} aria-expanded={expanded}>
+      <Bell size={16}/> {expanded?'알림함 닫기':'새 알림 '+feed.unread.length+'건'}{!expanded && feed.unread.length ? ' · '+feed.unread[0].title : ''}
+    </button>
+    {expanded && <div className="cc-box mt-2"><CCInboxPanel ctx={ctx} feed={feed} onOpen={open}/></div>}
+  </div>;
+}
+function CCAwards({ctx}) {
+  const [tab,setTab]=useState('vote');
+  const [date,setDate]=useState('');
+  const [playerId,setPlayerId]=useState('');
+  const [now,setNow]=useState(Date.now);
+  const feed=useCCFeed(ctx,false);
+  const completed=ctx.schedules.filter(s=>s.is_completed).sort((a,b)=>b.date.localeCompare(a.date));
+  const sched=completed.find(s=>s.date===(date||ctx.selectedDate)) || completed.find(s=>ccAwardEnd(s)>now) || completed[0];
+  const index=useMemo(()=>ccAwardIndex(ctx,now),[ctx.completed,ctx.results,ctx.schedules,now]);
+  const player=ctx.players.find(p=>ccAwardId(p.id)===playerId) || ctx.me || ctx.players.find(p=>p.group!=='게스트') || ctx.players[0];
+  const dateRef=React.useRef(0);
+  const deadline=ccAwardEnd(sched);
+  useEffect(()=>{
+    const show=e=>{setDate(e.detail);setTab('vote');};
+    window.addEventListener('cc-show-vote',show);
+    const timer=window.setInterval(()=>setNow(Date.now()),10000);
+    return ()=>{clearInterval(timer);window.removeEventListener('cc-show-vote',show);};
+  },[]);
+  useEffect(()=>{
+    if(deadline>now) dateRef.current=deadline;
+    else if(deadline && dateRef.current===deadline){dateRef.current=0; ctx.refresh();}
+  },[now,deadline,ctx]);
+  const open=a=>{
+    if(a.route==='home') ctx.navigate('dashboard');
+    if(a.route==='signup') ctx.openVote(a.date);
+    if(a.route==='awards'){setDate(a.date);setTab('vote');}
+  };
+  return <div className="cc-box space-y-4">
+    <div className="cc-row">
+      {[['vote','경기 시상'],['month','월간 성장'],['year','시즌 Wrapped'],['notice','알림함'+(feed.unread.length?' · '+feed.unread.length:'')]].map(([key,name])=>
+        <button key={key} onClick={()=>setTab(key)} className={tab===key?'cc-btn':'cc-btn2'} aria-pressed={tab===key}>{name}</button>)}
+    </div>
+    {tab==='notice' && <CCInboxPanel ctx={ctx} feed={feed} onOpen={open}/>}
+    {tab==='vote' && (sched ? <>
+      <label>종료 경기 <select className="cc-input" value={sched.date} onChange={e=>setDate(e.target.value)}>
+        {completed.map(s=><option key={s.date} value={s.date}>{s.date}{ccAwardEnd(s)>now?' · 투표 중':''}</option>)}
+      </select></label>
+      <CCBallot key={sched.date+'|'+ccAwardId(ctx.me?.id)} ctx={ctx} schedule={sched} now={now} groups={index.get(sched.date)||{}}/>
+    </> : <p className="cc-note">첫 경기를 종료하면 실제 출전 선수들의 24시간 시상 투표가 시작돼요.</p>)}
+    {(tab==='month'||tab==='year') && (player ? <>
+      <div className="cc-row">
+        <label>선수 <select className="cc-input" value={ccAwardId(player.id)} onChange={e=>setPlayerId(e.target.value)}>
+          {[...ctx.players].sort((a,b)=>a.name.localeCompare(b.name,'ko')).map(p=><option value={p.id} key={p.id}>{p.name} · {p.group||'일반'}</option>)}
+        </select></label>
+        {ctx.me && <button className="cc-btn2" onClick={()=>setPlayerId(ccAwardId(ctx.me.id))}>내 기록</button>}
+      </div>
+      <CCPlayerReport key={tab+'|'+player.id} ctx={ctx} player={player} index={index} annual={tab==='year'}/>
+    </> : <p className="cc-note">먼저 선수를 등록하세요.</p>)}
+  </div>;
 }
