@@ -26,7 +26,7 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
 
 // 업데이트 공지 버전 및 내역
-const APP_UPDATE_VERSION = '2026.12.23-3';
+const APP_UPDATE_VERSION = '2026.12.24-1';
 
 // 경기 장소 파싱/조합 (1줄: 지도 검색용 구장명, 2줄~: 상세 주소/구장 안내)
 const parseMatchLocation = (raw) => {
@@ -1781,12 +1781,13 @@ const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatc
               {player.gender} · {player.group || '일반'}
             </span>
           </div>
-          <button onClick={onClose} className={theme.closeBtn}>
+          <button type="button" aria-label="선수 상세 닫기" onClick={onClose} className={theme.closeBtn}>
             <X size={18} />
           </button>
         </div>
 
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6">
+          <CCPlayerPreferences key={String(player.id)+'/'+(ccCanSetProfile(ctx,player)?'self':'view')} ctx={ctx} player={player}/>
           {/* FC 스타일 홀로그램 카드 + 케미/라이벌 */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
             <HologramPlayerCard
@@ -1800,7 +1801,7 @@ const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatc
 
             <div className="space-y-3">
               <CCMedals ctx={ctx} player={player}/>
-              <div className="cc-note my-2">{['position','style','foot','keeper','intensity'].map(k=>player.ccProfile?.[k] && (k==='keeper'?'키퍼 ':'')+player.ccProfile[k]).filter(Boolean).join(' · ')}</div>
+              <div className="cc-note my-2">{['style','keeper','intensity'].map(k=>player.ccProfile?.[k] && (k==='keeper'?'키퍼 ':'')+player.ccProfile[k]).filter(Boolean).join(' · ')}</div>
               {/* 핵심 지표 4칸 */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div className={`${theme.subcard} p-3.5 text-center`}>
@@ -2363,6 +2364,7 @@ export default function FutsalCloudApp() {
   const [ccRules,setCCRules]=useState({});
   const [ccMode,setCCMode]=useState('밸런스');
   const [ccPins,setCCPins]=useState({});
+  const [ccProposal,setCCProposal]=useState(null);
   const [selectedDate, setSelectedDate] = useState(getTodayDateString());
   const [matchTimeStart, setMatchTimeStart] = useState('20:00');
   const [matchTimeEnd, setMatchTimeEnd] = useState('22:00');
@@ -3226,12 +3228,17 @@ export default function FutsalCloudApp() {
     XLSX.writeFile(wb, `총총FC_선수통계_${getTodayDateString()}.xlsx`);
   };
 
-  const generateTeams=async()=>{
-    let teams;
-    try{teams=ccBuildTeams(cc,Number(teamCount),ccMode,ccPins);}catch(e){return alert(e.message);}
-    const lines=teams.map((t,i)=>'팀 '+(i+1)+' · 평균 '+(t.reduce((a,p)=>a+p.lv,0)/t.length).toFixed(2)+' · 여성 '+t.filter(p=>p.gender==='여성').length+'명 · 키퍼 '+t.filter(p=>['선호','가능'].includes(p.ccProfile.keeper)).length+'명\n'+t.map(p=>p.name).join(', '));
-    if(!confirm(ccMode+' 우선 배정안을 적용할까요?\n\n'+lines.join('\n\n')))return;
-    if(await cc.run('lineup',{date:selectedDate,body:Object.fromEntries(teams.flatMap((t,i)=>t.map(p=>[p.id,i+1])))}))setFormations({});
+  const generateTeams=()=>{
+    if(!cc.canRecord)return;
+    try{
+      const teams=ccBuildTeams(cc,Number(teamCount),ccMode,ccPins);
+      setCCProposal({teams,date:selectedDate,mode:ccMode,snapshot:ccLineupSnapshot(cc)});
+    }catch(e){alert(e.message);}
+  };
+  const applyTeamProposal=async({teams,date,snapshot})=>{
+    if(!cc.canRecord||date!==selectedDate||snapshot!==ccLineupSnapshot(cc))return;
+    const body=Object.fromEntries(teams.flatMap((t,i)=>t.map(p=>[p.id,i+1])));
+    if(await cc.run('lineup',{date,body})){setFormations({});setCCProposal(null);}
   };
   const handleCompleteMatch=async()=>{
     const a=records.filter(r=>r.date===selectedDate);
@@ -3985,6 +3992,7 @@ export default function FutsalCloudApp() {
   const clubTabs=ccClubTabs(cc);
   const inClub=activeTab==='club'||activeTab.startsWith('club:');
   const visibleTab=inClub&&!clubTabs.some(([key])=>key===activeTab)?'club':activeTab;
+  useEffect(()=>{setCCProposal(null);},[selectedDate,cc.canRecord,activeTab]);
   if(!cc.ready)return <CCFirstLoad error={cc.err} onRetry={fetchData} dark={darkMode}/>;
   return (
     <div
@@ -4458,12 +4466,11 @@ export default function FutsalCloudApp() {
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setDetailPlayer(myPlayer)}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all active:scale-95"
-                    >
+                      className="px-3.5 py-2.5 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all active:scale-95">
                       내 카드 보기
                     </button>
                     <button
@@ -5131,9 +5138,9 @@ export default function FutsalCloudApp() {
                           ) : (
                             <>
                               <td className="py-3.5 px-2" onClick={() => setDetailPlayer(p)}>
-                                <div className="inline-flex items-center gap-1 hover:underline decoration-blue-400 underline-offset-4">
+                                <button type="button" aria-label={p.name+' 선수 상세'} onClick={e=>{e.stopPropagation();setDetailPlayer(p);}} className="inline-flex items-center gap-1 hover:underline decoration-blue-400 underline-offset-4">
                                   <PlayerName player={p} records={completed} hideBadge={true} darkMode={darkMode} />
-                                </div>
+                                </button>
                               </td>
                               <td className="py-3.5 px-2">
                                 <span
@@ -5854,6 +5861,7 @@ export default function FutsalCloudApp() {
               </div>
             </div>
 
+            {cc.canRecord&&ccProposal&&<CCLineupPreview ctx={cc} proposal={ccProposal} onCancel={()=>setCCProposal(null)} onApply={applyTeamProposal}/>}
             {cc.canRecord&&<CCLineup ctx={cc} count={teamCount} mode={ccMode} setMode={setCCMode} pins={ccPins} setPins={setCCPins}/>}
             {/* 지난 경기 아카이브 빠른 조회 칩 */}
             {pastMatchDates.length > 0 && (
@@ -7853,11 +7861,17 @@ function CCUpdateGuide({dark, isAdmin, onClose}) {
       </div>
       <div className="cc-update-body">
         <section className="cc-how">
-          <h3 style={{color:'var(--accent)'}}>일반 경기는 인증 없이 투표해요</h3>
-          <p>회원가입이나 로그인 없이 <b>홈 → 투표하기</b>에서 내 이름을 누르면 신청돼요.</p>
+          <h3 style={{color:'var(--accent)'}}>주 포지션과 부 포지션을 골라요</h3>
+          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>을 누르고 <b>포지션·주발 수정</b>을 열어 주세요.</p>
+          <p>기존 포지션은 주 포지션으로 유지돼요. 두 번째로 뛰고 싶은 위치가 있다면 부 포지션에 추가하세요. 왼발과 오른발 점수도 여기서 수정할 수 있어요.</p>
+        </section>
+        <section className="cc-news" style={{paddingBottom:8}}>
+          <h3>자동 팀 배정에도 반영돼요</h3>
+          <p>주 포지션을 먼저 보고 부족한 역할은 부 포지션으로 보완해요. 랜덤 배정에는 반영하지 않아요.</p>
         </section>
         <section className="cc-news" style={{paddingBottom:8}}>
           <h3>간편 인증이 뭔가요?</h3>
+          <p><b>일반 경기는 인증이나 가입 없이</b> 홈 → 투표하기에서 내 이름을 누르면 신청돼요.</p>
           <p>운영진이 한 번 승인하면 <b>이 브라우저가 내 이름을 기억해요.</b> 시상 투표나 개인 알림을 이용할 때, ‘연결된 회원만’ 표시가 있는 경기에 신청할 때 필요해요.</p>
           <details>
             <summary>간편 인증 신청 방법</summary>
@@ -7868,10 +7882,6 @@ function CCUpdateGuide({dark, isAdmin, onClose}) {
           </details>
         </section>
         <section className="cc-news" style={{paddingBottom:0}}>
-          <h3>무엇이 달라졌나요?</h3>
-          <p><b>홈</b>에서 몇 명이 더 필요한지 확인하세요. 최소 인원이 모여도 마감 전까지 신청할 수 있어요.</p>
-          <p><b>경기 → 전광판</b>에서 시간과 점수를 키워 보세요.</p>
-          <p><b>선수 → 선수 명단</b>에서 이름을 눌러 최근 5경기 골과 도움을 확인하세요.</p>
           <details>
             <summary>메뉴 다섯 개 한눈에 보기</summary>
             <div>
@@ -8027,6 +8037,34 @@ function useCCStore(activeTab) {
    }catch(e){alert(e.message||'저장 실패. 다시 확인해주세요.');await load(true);return false;}
    finally{locks.current.delete(tag);}
  };
+ const saveMyProfile=async(pid,prefs,expectedVersion)=>{
+   const secret=device();
+   if(!secret||!pack.easy||authRef.current||!pack.me||!ccSame(pid,pack.me)||changing.current){
+     throw Error('간편 인증으로 연결된 본인 프로필만 수정할 수 있어요.');
+   }
+   const tag='myProfile/'+String(pid);
+   if(locks.current.has(tag))throw Error('프로필을 저장하고 있어요.');
+   locks.current.add(tag);
+   try{
+     const {data,error}=await supabase.rpc('cc_save_my_profile',{
+       secret,pid:String(pid),prefs,expected_version:expectedVersion
+     });
+     if(error){
+       if(error.code==='PGRST202'||error.code==='42883'||/could not find the function/i.test(error.message||'')){
+         throw Error('운영진에게 주·부 포지션 추가 SQL이 적용됐는지 확인해 주세요.');
+       }
+       if(error.message==='선호 포지션 하나와 왼발·오른발 점수를 각각 1~5 중에서 골라 주세요.')throw Error('이전 프로필 버전이 설치되어 있어요. 운영진에게 주·부 포지션 추가 SQL 적용을 요청해 주세요.');
+       if(error.code==='P0001'||/[\uac00-\ud7a3]/.test(error.message||''))throw Error(error.message);
+       throw Error('저장을 확인할 수 없어요. 연결 상태와 최신 프로필을 확인해 주세요.');
+     }
+     if(!data?.ok || Number(data.version)!==Number(expectedVersion)+1)throw Error('저장 결과를 확인할 수 없어요. 최신 프로필을 확인해 주세요.');
+     return {version:Number(data.version)};
+   }finally{
+     if(secret===device()&&!changing.current)await load(true);
+     locks.current.delete(tag);
+   }
+ };
+
  const issue=async(action,pid=null,rev=0)=>{
    if(pack.role!=='admin'||locks.current.has('issue'))return false;
    locks.current.add('issue');
@@ -8102,7 +8140,7 @@ function useCCStore(activeTab) {
    finally{changing.current=false;}
  };
  const write=(op,kind,key,body)=>run(op,{kind,key:String(key),body,version:pack.entries.find(x=>x.kind===kind&&x.key===String(key))?.version||0});
- return {...pack,...data,user,err,ready:pack!==ccEmpty,refresh:load,run,get,list,issue,decide,connect,disconnect,easyNote,me:data.players.find(p=>ccSame(p.id,pack.me))||null,
+ return {...pack,...data,user,err,ready:pack!==ccEmpty,refresh:load,run,get,list,issue,decide,connect,disconnect,saveMyProfile,easyNote,me:data.players.find(p=>ccSame(p.id,pack.me))||null,
   isAdmin:pack.role==='admin',canRecord:['admin','recorder'].includes(pack.role),canFinance:['admin','finance'].includes(pack.role),
   put:(k,id,b)=>write('put',k,id,b),del:(k,id)=>write('del',k,id),
   ballot:(date,value,pid)=>run('ballot',{date,value,pid}),setPaid:(pid,date,value)=>run('paid',{pid,date,value})};
@@ -8255,10 +8293,14 @@ function CCProfileEditor({p,ctx}){
  const bind=k=>({value:form[k]||'',onChange:e=>set({...form,[k]:e.target.value})});
  async function save(){
   if(form.restTo&&(!form.restFrom||form.restTo<form.restFrom))return alert('휴식 시작일과 종료일을 확인하세요.');
-  if(await ctx.put('profile',p.id,form))alert('프로필을 저장했습니다.');
+  if(form.secondaryPosition&&form.secondaryPosition===form.position)return alert('회원이 선택한 부 포지션과 주 포지션이 같아요. 다른 주 포지션을 선택해 주세요.');
+  const foot=ccPreferredFoot(form);
+  if(await ctx.put('profile',p.id,foot?{...form,foot}:form))alert('프로필을 저장했습니다.');
  }
  return <div className="space-y-3 mt-3"><div className="cc-grid">
- {Object.entries({position:['주 포지션','피보','아라','픽소','골레이로','올라운더'],style:['플레이 성향','공격형','수비형','균형형'],foot:['주발','왼발','오른발','양발'],keeper:['골키퍼','가능','불가','선호'],intensity:['선호 강도','가볍게','보통','적극적으로']}).map(([k,[l,...opts]])=><label key={k}>{l}<select {...bind(k)} className="cc-input">{opts.map(o=><option key={o}>{o}</option>)}</select></label>)}
+ {Object.entries({position:['주 포지션','피보','아라','픽소','골레이로','올라운더'],style:['플레이 성향','공격형','수비형','균형형'],...(ccPreferredFoot(form)?{}:{foot:['주발','왼발','오른발','양발']}),keeper:['골키퍼','가능','불가','선호'],intensity:['선호 강도','가볍게','보통','적극적으로']}).map(([k,[l,...opts]])=><label key={k}>{l}<select {...bind(k)} className="cc-input">{opts.map(o=><option key={o} disabled={k==='position'&&o===form.secondaryPosition}>{o}</option>)}</select></label>)}
+ {ccSecondaryPosition(p.ccProfile)&&<div><strong>부 포지션 · {ccSecondaryPosition(p.ccProfile)}</strong><p className="cc-note">회원이 본인 선수 상세에서 설정해요.</p></div>}
+ {ccPreferredFoot(form)&&<div><strong>주발 · {ccPreferredFoot(form)}</strong><p className="cc-note">선수 직접 설정 · 왼발 {form.leftFoot}/5 · 오른발 {form.rightFoot}/5</p></div>}
  {Object.entries({join:'최초 가입일',restFrom:'휴식 시작',restTo:'휴식 종료 (공란은 무기한)'}).map(([k,l])=><label key={k}>{l}<input type="date" className="cc-input" {...bind(k)}/></label>)}</div>
  <p className="cc-note">가입 전과 휴식 중인 경기, 신청 자격이 없던 경기와 입금 기한이 만료된 신청은 결장에서 제외해요. 참가한 기록은 그대로 인정합니다.</p>
  {(form.breaks||[]).map((x,i)=><button key={i} className="cc-btn2" onClick={()=>set({...form,breaks:form.breaks.filter((_,j)=>j!==i)})}>{x.from} ~ {x.to} 지우기</button>)}
@@ -8337,14 +8379,73 @@ function CCHub({ctx}){
  {ctx.isAdmin&&<><CCProfiles ctx={ctx}/><CCAdminAccounts ctx={ctx}/><CCEasyAdmin ctx={ctx}/></>}
  </div>
 }
+// 팀에 공격·측면·수비·골키퍼를 한 명씩 맡을 수 있는 조합이 있는지 비교합니다.
+// 실제 선발이나 포메이션을 지정하지 않습니다.
+const ccTeamRoles=['피보','아라','픽소','골레이로'];
+function ccRoleOptions(player){
+  const f=player.ccProfile||{},primary=f.position,second=ccSecondaryPosition(f),out=[];
+  for(let i=0;i<ccTeamRoles.length;i++){
+    const role=ccTeamRoles[i],gk=role==='골레이로';
+    if(gk&&f.keeper==='불가')continue;
+    const option=(points,source)=>out.push({bit:1<<i,role,points,source});
+    if(primary===role)option(100,'주');
+    else if(!gk&&primary==='올라운더'){
+      if(second===role)option(98,'부');
+      else option(97,'올라운더');
+    }
+    else if(second===role)option(86,'부');
+    else if(!gk&&second==='올라운더')option(85,'부');
+    else if(gk&&['선호','가능'].includes(f.keeper))option(f.keeper==='선호'?81:80,'키퍼');
+  }
+  return out;
+}
+function ccRoleFit(team,options=null,explain=false){
+  // 가능한 16개 역할 조합별 최고점. 역순으로 갱신해 이 선수가 맡을 수 있는 역할은 하나로 제한합니다.
+  // 역할 한 개를 더 채우는 이득(최소 80)이 기존 세 역할의 점수 차이(최대 60)보다 큽니다.
+  const scores=new Int16Array(16).fill(-1);
+  scores[0]=0;
+  const traces=explain?Array(16).fill(null):null;
+  for(const p of team){
+    const choices=options?.get(p.id)||ccRoleOptions(p);
+    if(!choices.length)continue;
+    for(let mask=14;mask>=0;mask--){
+      const prev=scores[mask];
+      if(prev<0)continue;
+      for(const opt of choices){
+        if(mask&opt.bit)continue;
+        const next=mask|opt.bit,points=prev+opt.points;
+        if(points<=scores[next])continue;
+        scores[next]=points;
+        if(explain)traces[next]={prev:traces[mask],player:p,role:opt.role,source:opt.source};
+      }
+    }
+  }
+  let best=0;
+  for(let k=1;k<16;k++)if(scores[k]>scores[best])best=k;
+  if(!explain)return scores[best];
+  const assigned=[];
+  for(let link=traces[best];link;link=link.prev)assigned.push({player:link.player,role:link.role,source:link.source});
+  assigned.sort((a,b)=>ccTeamRoles.indexOf(a.role)-ccTeamRoles.indexOf(b.role));
+  return {score:scores[best],assigned};
+}
+function ccLineupSnapshot(ctx){
+  const players=new Map(ctx.players.map(p=>[String(p.id),p]));
+  return JSON.stringify(ctx.pool.filter(r=>r.date===ctx.selectedDate).map(r=>{
+    const p=players.get(String(r.player_id)),f=p?.ccProfile||{};
+    return [r.player_id,r.team,p?.name,p?.group,p?.stars_type,p?.gender,f.position,ccSecondaryPosition(f),f.keeper,f.style];
+  }).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+}
+
+
 // 고정 배정과 초대자 묶음을 유지한 후보를 여러 번 만들어 인원·성별·레벨·포지션·동반 횟수를 비교합니다.
-function ccBuildTeams(ctx,count,mode,pins) {
+function ccBuildTeams(ctx,count,mode,pins={}) {
  const rows=ctx.pool.filter(r=>r.date===ctx.selectedDate);
  const list=ctx.players.filter(p=>rows.some(r=>r.player_id===p.id)).map(p=>({...p,lv:calculateDynamicLevel(p,ctx.completed,ctx.schedules,ctx.players)}));
  if(!Number.isInteger(count)||count<2||count>Math.min(24,list.length))throw Error('팀 수는 2 이상, 참가 인원 이하여야 합니다.');
  const blocks=[],assigned=new Set();
  const add=group=>{
    const locks=[...new Set(group.map(p=>Number(pins[p.id])).filter(Boolean))];
+   if(locks.some(n=>!Number.isInteger(n)||n<1))throw Error('고정 팀 번호를 확인하세요.');
    if(locks.length>1||locks[0]>count) throw Error('초대자와 게스트는 한 팀이어야 합니다. 고정 팀 설정을 확인하세요.');
    blocks.push({group,lock:locks[0]});group.forEach(p=>assigned.add(p.id));
  };
@@ -8358,17 +8459,37 @@ function ccBuildTeams(ctx,count,mode,pins) {
    past.forEach(r=>past.forEach(z=>{if(z.team===r.team&&z.player_id!==r.player_id){const k=r.player_id+'|'+z.player_id;pairs.set(k,(pairs.get(k)||0)+1);}}))
  }
  const avg=list.reduce((a,p)=>a+p.lv,0)/list.length;
+ const roleOptions=mode==='랜덤'?null:new Map(list.map(p=>[p.id,ccRoleOptions(p)]));
+ const roleWeight=mode==='포지션' ? 0.48:mode==='친목' ? 0.09:0.14;
+ const scoreCache=new WeakMap();
  const score=team=>{
+   if(scoreCache.has(team))return scoreCache.get(team);
    let cost=100*Math.pow(team.length-list.length/count,2);
    if(mode==='랜덤')return cost;
    const n=f=>team.filter(f).length;
    const dev=team.reduce((a,p)=>a+p.lv-avg,0);
    cost+=dev*dev*(mode==='밸런스'?6:1.6);
    cost+=9*(n(p=>p.gender==='여성')**2+n(p=>p.gender==='남성')**2);
-   const positionWeight=mode==='포지션'?9:1.2;
-   for(const k of ['피보','아라','픽소','골레이로','공격형','수비형'])cost+=positionWeight*n(p=>p.ccProfile?.position===k||p.ccProfile?.style===k)**2;
-   cost+=positionWeight*n(p=>['선호','가능'].includes(p.ccProfile?.keeper))**2;
+   const styleWeight=mode==='포지션'?3:1.2;
+   for(const k of ['공격형','수비형'])cost+=styleWeight*n(p=>p.ccProfile?.style===k)**2;
+   if(team.length&&team.some(p=>roleOptions.get(p.id)?.length)){
+     const fit=ccRoleFit(team,roleOptions,true);
+     cost-=roleWeight*fit.score;
+     // 기본 역할을 채우고 남은 인원도 한 포지션에 몰리지 않게 비교합니다.
+     // 부 포지션으로 보완한 선수를 본인의 주 포지션 인원에 다시 더하지 않습니다.
+     if(fit.assigned.length<team.length){
+       const used=new Set(fit.assigned.map(x=>x.player.id));
+       const extra=[0,0,0,0];
+       for(const p of team){
+         if(used.has(p.id))continue;
+         const k=ccTeamRoles.indexOf(p.ccProfile?.position);
+         if(k>=0&&(k!==3||p.ccProfile.keeper!=='불가'))extra[k]++;
+       }
+       cost+=(mode==='포지션'?3:1.2)*extra.reduce((sum,v)=>sum+v*v,0);
+     }
+   }
    if(mode==='친목')team.forEach((p,i)=>team.slice(i+1).forEach(z=>{cost+=10*(pairs.get(p.id+'|'+z.id)||0)}));
+   scoreCache.set(team,cost);
    return cost;
  };
  let best,low=Infinity;
@@ -8381,24 +8502,128 @@ function ccBuildTeams(ctx,count,mode,pins) {
     const costs=teams.map(t=>score([...t,...group])-score(t)+Math.random()*(i%9+1));
     next=costs.indexOf(Math.min(...costs));
    }
-   teams[next].push(...group);
+   teams[next]=teams[next].concat(group);
   }
   if(teams.some(t=>!t.length))continue;
   const c=teams.reduce((a,t)=>a+score(t),0);
   if(c<low){best=teams;low=c;}
  }
  if(!best) throw Error('빈 팀이 생겨요. 고정 인원이나 팀 수를 조정하세요.');
+ // 같은 인원 수의 묶음을 맞바꾸어 개선합니다. 고정 선수와 초대자 묶음은 분리하지 않습니다.
+ if(mode!=='랜덤'){
+   const movable=blocks.filter(b=>!b.lock);
+   const ids=new Map(movable.map(b=>[b,new Set(b.group.map(p=>p.id))]));
+   for(let pass=0;pass<6;pass++){
+     const teamId=new Map();
+     best.forEach((team,i)=>team.forEach(p=>teamId.set(p.id,i)));
+     let chosen=null,gain=1e-7;
+     for(let a=0;a<movable.length;a++)for(let b=a+1;b<movable.length;b++){
+       const left=movable[a],right=movable[b];
+       if(left.group.length!==right.group.length)continue;
+       const i=teamId.get(left.group[0].id),j=teamId.get(right.group[0].id);
+       if(i===j)continue;
+       const t1=best[i].filter(p=>!ids.get(left).has(p.id)).concat(right.group);
+       const t2=best[j].filter(p=>!ids.get(right).has(p.id)).concat(left.group);
+       const change=score(best[i])+score(best[j])-score(t1)-score(t2);
+       if(change>gain){gain=change;chosen={i,j,t1,t2};}
+     }
+     if(!chosen)break;
+     best[chosen.i]=chosen.t1;best[chosen.j]=chosen.t2;
+   }
+ }
  return best;
 }
 function CCLineup({ctx,count,mode,setMode,pins,setPins}){
  const rows=ctx.pool.filter(r=>r.date===ctx.selectedDate);
  return <section className="cc-box space-y-3">
  <div className="cc-row justify-between"><b>자동 배정 기준</b><button onClick={()=>ctx.navigate('hub')} className="cc-btn2">출석 관리</button></div>
- <div className="cc-row">{['밸런스','친목','포지션','랜덤'].map(m=><button key={m} className={mode===m?'cc-btn':'cc-btn2'} onClick={()=>setMode(m)}>{m}</button>)}</div>
- <p className="cc-note">{({밸런스:'평균 레벨과 남녀 구성을 고르게 맞춰요.',친목:'지난 6경기에서 함께 뛴 조합을 분산해요.',포지션:'성향과 골키퍼 가능 인원까지 분산해요. 운영실에서 선수 정보를 설정하세요.',랜덤:'고정 선수, 초대자 묶음, 인원 균형만 고려해 무작위로 나눠요.'})[mode]} 위의 팀 자동 배정을 눌러 명단을 확인하세요.</p>
+ <div className="cc-row">{['밸런스','친목','포지션','랜덤'].map(m=><button type="button" key={m} aria-pressed={mode===m} className={mode===m?'cc-btn':'cc-btn2'} onClick={()=>setMode(m)}>{m}</button>)}</div>
+ <p className="cc-note">{({밸런스:'평균 레벨과 남녀 구성을 고르게 맞추고 주·부 포지션도 참고해요.',친목:'최근 6경기에서 자주 함께 뛴 사람을 분산하고 주·부 포지션도 참고해요.',포지션:'주 포지션을 우선하고 팀에 부족한 역할은 부 포지션으로 보완해요. 한 명은 한 역할로만 계산해요.',랜덤:'고정 선수와 초대자 묶음을 유지하고 인원 수만 고려해 섞어요.'})[mode]} 위의 팀 자동 배정을 눌러 결과를 확인하세요.</p>
  <details><summary className="font-bold">고정 선수 설정 · {Object.values(pins).filter(Boolean).length}명</summary>
- <div className="cc-grid my-3">{rows.map(r=>{const p=ctx.players.find(p=>p.id===r.player_id);return p?<label key={p.id}>{p.name} · {p.ccProfile?.position||'미지정'}<select className="cc-input" value={pins[p.id]||''} onChange={e=>setPins({...pins,[p.id]:e.target.value})}><option value="">자동 배정</option>{Array.from({length:Math.min(24,Math.max(0,Number(count)||0))},(_,i)=><option key={i} value={i+1}>팀 {i+1}</option>)}</select></label>:null})}</div>
+ <div className="cc-grid my-3">{rows.map(r=>{const p=ctx.players.find(p=>p.id===r.player_id);return p?<label key={p.id}>{p.name} · {p.ccProfile?.position||'미지정'}{ccSecondaryPosition(p.ccProfile)?' · 부 '+ccSecondaryPosition(p.ccProfile):''}<select className="cc-input" value={pins[p.id]||''} onChange={e=>setPins({...pins,[p.id]:e.target.value})}><option value="">자동 배정</option>{Array.from({length:Math.min(24,Math.max(0,Number(count)||0))},(_,i)=><option key={i} value={i+1}>팀 {i+1}</option>)}</select></label>:null})}</div>
  <button className="cc-btn2" onClick={()=>setPins({})}>고정 해제</button></details></section>
+}
+
+
+// 역할은 프로필을 바탕으로 한 제안입니다. 적용할 때는 기존과 같이 팀 번호만 저장합니다.
+function CCLineupPreview({ctx,proposal,onApply,onCancel}){
+  const box=React.useRef(null);
+  const [saving,setSaving]=useState(false);
+  const savingRef=React.useRef(false);
+  const {teams,date,mode,snapshot}=proposal;
+  const changed=date!==ctx.selectedDate||snapshot!==ccLineupSnapshot(ctx);
+  const dark=ctx.darkMode;
+  useEffect(()=>{
+    const node=box.current,old=document.body.style.overflow;
+    if(node.showModal)node.showModal();else node.setAttribute('open','');
+    document.body.style.overflow='hidden';
+    return ()=>{node.close?.();document.body.style.overflow=old;};
+  },[]);
+  async function apply(){
+    if(changed||savingRef.current||!ctx.canRecord)return;
+    savingRef.current=true;setSaving(true);
+    try{await onApply(proposal);}finally{savingRef.current=false;setSaving(false);}
+  }
+  return <dialog className="cc-plan" data-cc-team-preview="" ref={box} aria-labelledby="cc-plan-title"
+    onCancel={e=>{e.preventDefault();if(!savingRef.current)onCancel();}}>
+    <style>{`
+      .cc-plan{--ink:${dark?'#f3f8ff':'#132749'};--sub:${dark?'#becce0':'#536781'};--line:${dark?'#304564':'#dae5f0'};--card:${dark?'#1b2f4f':'#f4f8ff'};--badge:${dark?'#204742':'#d9f6ec'};--good:${dark?'#93edd0':'#096045'};color:var(--ink);background:${dark?'#0e1c31':'#fff'};font-size:14px;line-height:1.55;letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere;padding:0;border:0;border-radius:23px;width:min(92vw,510px);margin:auto;max-height:92vh;max-height:92dvh;overflow:hidden;box-shadow:0 20px 90px #05183044}
+      .cc-plan::backdrop{background:#071225a8;backdrop-filter:blur(4px)}
+      .cc-plan>article{max-height:92vh;max-height:92dvh;display:flex;flex-direction:column}
+      .cc-plan .plan-pad{padding:16px clamp(14px,4vw,22px)}
+      .cc-plan .plan-title{font-size:20px;font-weight:800;line-height:1.4}
+      .cc-plan .plan-note{color:var(--sub);font-size:13px;margin-top:5px}
+      .cc-plan .plan-list{padding-top:0;padding-bottom:4px;overflow:auto;overscroll-behavior:contain}
+      .cc-plan .plan-team{border:1px solid var(--line);border-radius:16px;overflow:hidden}
+      .cc-plan .plan-team+.plan-team{margin-top:12px}
+      .cc-plan .plan-head{background:var(--card);padding:10px 13px;display:flex;gap:3px 8px;align-items:baseline;flex-wrap:wrap;justify-content:space-between}
+      .cc-plan .plan-head b{font-size:16px}
+      .cc-plan .plan-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:8px 13px;border-top:1px solid var(--line);font-weight:650}
+      .cc-plan .plan-role{color:var(--sub);font-size:13px;font-weight:600}
+      .cc-plan .plan-aux{display:inline-block;border-radius:7px;background:var(--badge);color:var(--good);font-size:12px;padding:3px 7px;font-weight:750}
+      .cc-plan .plan-footer{display:grid;grid-template-columns:1fr 2fr;gap:9px;flex-shrink:0}
+      .cc-plan .plan-footer button{min-height:44px}
+      .cc-plan .plan-alert{color:${dark?'#ffd6a2':'#8c3809'};margin:4px 18px;font-size:13px}
+    `}</style>
+    <article>
+      <div className="plan-pad">
+        <h2 id="cc-plan-title" className="plan-title">팀 배정 미리보기</h2>
+        <p className="plan-note">{date} · {mode} · {teams.length}팀</p>
+        {mode!=='랜덤'&&<p className="plan-note">초록색은 부 포지션으로 보완할 수 있는 역할이에요. 적용하면 팀 번호만 저장돼요.</p>}
+      </div>
+      <div className="plan-pad plan-list">
+        {teams.map((team,i)=>{
+          const assigned=mode==='랜덤'?[]:ccRoleFit(team,null,true).assigned;
+          const byId=new Map(assigned.map(x=>[x.player.id,x]));
+          const avg=(team.reduce((a,p)=>a+p.lv,0)/team.length).toFixed(2);
+          const women=team.filter(p=>p.gender==='여성').length;
+          const keeper=team.filter(p=>ccRoleOptions(p).some(o=>o.role==='골레이로')).length;
+          return <section key={i} className="plan-team" data-cc-proposed-team={i+1}>
+            <div className="plan-head">
+              <b>{i+1}팀 · {team.length}명</b>
+              <span className="plan-role">평균 {avg} · 여성 {women} · 키퍼 가능 {keeper}</span>
+            </div>
+            {team.map(p=>{
+              const pick=byId.get(p.id),f=p.ccProfile||{};
+              const label=pick?.source==='부'?'부 포지션 · '+pick.role:pick?.source==='키퍼'?'골키퍼 가능':pick?.source==='올라운더'?'올라운더 · '+pick.role:
+                pick?'주 포지션 · '+pick.role:f.position?'주 포지션 · '+f.position:'미설정';
+              return <div key={p.id} className="plan-row" data-player={p.id}>
+                <span>{p.name}</span>
+                {mode!=='랜덤'&&<span className={pick?.source==='부'?'plan-aux':'plan-role'} data-role-source={pick?.source||''}>
+                  {!pick&&f.position==='골레이로'&&f.keeper==='불가'?'키퍼 불가':label}
+                </span>}
+              </div>;
+            })}
+          </section>;
+        })}
+      </div>
+      {changed&&!saving&&<p role="alert" className="plan-alert">명단이나 포지션이 바뀌었어요. 취소 후 다시 배정해 주세요.</p>}
+      <div className="plan-pad plan-footer">
+        <button type="button" className="cc-btn2" onClick={onCancel} disabled={saving}>취소</button>
+        <button type="button" className="cc-btn" disabled={saving||changed} onClick={apply}>{saving?'저장 중…':'팀 배정 적용'}</button>
+      </div>
+    </article>
+  </dialog>;
 }
 
 // 이메일 가입과 무관한 회원용 일회성 연결 화면입니다.
@@ -8470,7 +8695,7 @@ function CCEasyModal({ctx,initial,onClose}){
        {['승인 요청','코드 입력'].map((t,i)=><button type="button" key={t} aria-pressed={backup===!!i} className={backup===!!i?'cc-btn':'cc-btn2'} disabled={busy} onClick={()=>{setBackup(!!i);setError('')}}>{t}</button>)}
       </div>
       {waiting&&!backup?<CCPendingStatus ctx={ctx}/>:<>
-       <p className="cc-note">{backup?'운영진에게 별도로 받은 12자리 예비 코드가 있을 때만 사용하세요.':'간편 인증은 이 브라우저에 내 이름을 연결하는 선택 기능이에요. 시상 투표와 개인 알림을 이용할 수 있어요. 일반 경기 투표에는 필요 없어요.'}</p>
+       <p className="cc-note">{backup?'운영진에게 별도로 받은 12자리 예비 코드가 있을 때만 사용하세요.':'간편 인증은 이 브라우저에 내 이름을 연결하는 선택 기능이에요. 내 선수 상세에서 주·부 포지션과 주발을 설정하고 시상 투표와 개인 알림을 이용할 수 있어요. 일반 경기 투표에는 필요 없어요.'}</p>
        <label className="block" htmlFor="cc-easy-name">내 이름
         <select id="cc-easy-name" disabled={busy||waiting} className="cc-input block mt-1" value={selected} onChange={e=>{setSelected(e.target.value);setError('')}}>
           <option value="">선수 선택</option>
@@ -8931,6 +9156,187 @@ function CCEasyAdminPanel({ctx}) {
         </div>}
       </article>)}
     </div>
+  </section>;
+}
+
+// 선호 포지션은 기존 팀 배정과 친선전의 포지션 이름을 그대로 사용합니다.
+const ccPreferencePositions=[['피보','공격'],['아라','측면'],['픽소','수비'],['골레이로','골키퍼'],['올라운더','모든 위치']];
+function ccSecondaryPosition(p){
+  const secondary=p?.secondaryPosition;
+  return p?.position&&secondary&&secondary!==p.position&&ccPreferencePositions.some(([id])=>secondary===id)?secondary:'';
+}
+const ccFootSides=[['leftFoot','왼발'],['rightFoot','오른발']];
+function ccFootScore(n){return Number.isInteger(n)&&n>=1&&n<=5?n:null;}
+function ccPreferredFoot(p){
+  const l=ccFootScore(p?.leftFoot),r=ccFootScore(p?.rightFoot);
+  return l&&r ? (l===r?'양발':l>r?'왼발':'오른발') : '';
+}
+function CCPreferenceStyle({dark}){
+  return <style>{`
+    .cc-pref{--t:${dark?'#f1f6ff':'#12284b'};--muted:${dark?'#b4c7df':'#50637b'};--line:${dark?'#405370':'#d7e3f2'};--base:${dark?'#15233a':'#f7faff'};--tile:${dark?'#1c304c':'#fff'};--ink:${dark?'#a9d5ff':'#164fa5'};--blue:${dark?'#213f6a':'#e3eeff'};--fill:${dark?'#8ebeff':'#2b63cc'};--ok:${dark?'#6ee7c5':'#086458'};
+      container:ccprefs / inline-size;min-width:0;box-sizing:border-box;color:var(--t);background:var(--base);border:1px solid var(--line);border-radius:19px;padding:clamp(12px,3.6vw,19px);line-height:1.5;letter-spacing:-.025em;word-break:keep-all;overflow-wrap:anywhere;text-align:left;font-size:14px}
+    .cc-pref *{box-sizing:border-box}
+    .cc-pref :is(h3,p){margin:0;padding:0}
+    .cc-pref h3{font-size:16px;font-weight:800;line-height:1.45;color:var(--t)}
+    .cc-pref .pref-help{font-size:13px;line-height:1.6;color:var(--muted);margin-top:6px;font-weight:450}
+    .cc-pref button{appearance:none;font:inherit;letter-spacing:inherit;line-height:1.3;cursor:pointer;min-height:42px;color:var(--t);background:var(--tile);border:1px solid var(--line);border-radius:11px;font-weight:700;padding:7px 8px;transition:background .15s,border-color .15s}
+    .cc-pref button:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
+    .cc-pref button:not(:disabled):hover{border-color:var(--fill)}
+    .cc-pref .pref-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .cc-pref button[aria-pressed=true],.cc-pref button.pref-save{background:#215bc9;color:white;border-color:#215bc9}
+    .cc-pref button:disabled{opacity:.58;cursor:default}
+    .cc-pref .pref-positions{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-top:11px}
+    .cc-pref .pref-positions button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:14px;min-width:0;padding:9px 3px}
+    .cc-pref .pref-positions small{font-size:12px;font-weight:500;color:var(--muted);margin:0}
+    .cc-pref .pref-positions button[aria-pressed=true] small{color:#e8f1ff}
+    .cc-pref .pref-second{margin-top:14px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:center}
+    .cc-pref .pref-second>span{font-size:14px;font-weight:800}
+    .cc-pref .pref-second select{width:100%;min-width:0;min-height:44px;font:inherit;font-weight:600;font-size:16px;border-radius:11px;color:var(--t);background-color:var(--tile);border:1px solid var(--line);padding:7px 8px;color-scheme:${dark?'dark':'light'}}
+    .cc-pref .pref-second select:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
+    .cc-pref [data-secondary-note]:empty{display:none}
+    .cc-pref .pref-pair{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+    .cc-pref .pref-pair>span{display:inline-flex;gap:6px;align-items:center;font-weight:750;white-space:nowrap;font-size:15px}
+    .cc-pref .pref-pair em{font-style:normal;color:var(--muted);font-weight:600;font-size:12px}
+    .cc-pref .pref-top+.pref-pair{margin-top:9px}
+    .cc-pref .pref-feet{border-top:1px solid var(--line);padding-top:13px;margin-top:16px}
+    .cc-pref .pref-grade{font-size:13px;line-height:1.5;font-weight:750;padding:4px 10px;background:var(--blue);color:var(--ink);border-radius:11px}
+    .cc-pref .pref-scale{display:grid;grid-template-columns:42px 1fr;align-items:center;gap:4px;margin-top:10px}
+    .cc-pref .pref-scale>span{font-size:14px;font-weight:750}
+    .cc-pref .pref-choices{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+    .cc-pref .pref-choices button{font-variant-numeric:tabular-nums;font-size:15px;padding:6px 0}
+    .cc-pref .pref-buttons{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:13px}
+    .cc-pref .pref-buttons button{min-height:45px}
+    .cc-pref button[data-cc-edit-prefs]{min-height:38px;padding:7px 12px;font-size:13px;color:var(--ink);background:var(--blue);border-color:transparent}
+    .cc-pref .pref-meters{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;margin-top:10px}
+    .cc-pref .pref-meter{display:flex;align-items:center;gap:9px;font-size:13px;line-height:20px;white-space:nowrap;font-weight:600}
+    .cc-pref .pref-meter>span{display:flex;flex:1;gap:3px}
+    .cc-pref .pref-meter i{height:7px;border-radius:3px;background:var(--line);flex:1}
+    .cc-pref .pref-meter i.on{background:var(--fill)}
+    .cc-pref .pref-meter strong{font-variant-numeric:tabular-nums;color:var(--ink)}
+    .cc-pref .pref-result{font-weight:700;font-size:13px;color:var(--ok);margin-top:9px}
+    .cc-pref .pref-warn{margin-top:10px;background:${dark?'#473324':'#fff1d6'};color:${dark?'#ffdfaa':'#7d410a'};padding:10px;border-radius:10px;font-size:13px}
+    @container ccprefs (max-width:420px){
+      .cc-pref .pref-positions{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+      .cc-pref .pref-positions button{flex-direction:row;justify-content:center;gap:5px}
+      .cc-pref .pref-positions button:last-child{grid-column:1 / -1}
+      .cc-pref .pref-meters{grid-template-columns:1fr;gap:5px}
+    }
+    @container ccprefs (max-width:290px){
+      .cc-pref .pref-scale{grid-template-columns:1fr}
+      .cc-pref .pref-choices{gap:5px}
+      .cc-pref .pref-positions button{font-size:13px}
+      .cc-pref .pref-positions small{font-size:11px}
+    }
+  `}</style>;
+}
+function CCPreferenceForm({dark,values,secondaryNote,onChange,onCancel,onSave,busy,error,conflict,onReload}){
+  const foot=ccPreferredFoot(values);
+  const valid=!!foot && (!values.secondaryPosition||!!ccSecondaryPosition(values)) && ccPreferencePositions.some(([id])=>id===values.position);
+  const locked=busy||conflict;
+  return <form data-cc-prefs-form="" className="cc-pref" onSubmit={e=>{e.preventDefault();if(!locked&&valid)onSave();}}>
+    <CCPreferenceStyle dark={dark}/>
+    <div className="pref-top"><h3>주 포지션</h3><span className="pref-grade">필수</span></div>
+    <p className="pref-help">가장 뛰고 싶은 위치를 고르세요. 다른 위치도 가능하면 아래에서 부 포지션을 추가해 주세요.</p>
+    <div className="pref-positions" role="group" aria-label="주 포지션">
+      {ccPreferencePositions.map(([id,role])=><button key={id} type="button" data-position={id} disabled={locked} aria-pressed={values.position===id} onClick={()=>onChange('position',id)}>
+        {id}<small>{role}</small>
+      </button>)}
+    </div>
+    <label className="pref-second">
+      <span>부 포지션</span>
+      <select aria-label="부 포지션" data-secondary-position="" disabled={locked||!values.position} value={values.secondaryPosition||''}
+        onChange={e=>onChange('secondaryPosition',e.target.value)}>
+        <option value="">{values.position?'없음 (선택 사항)':'주 포지션 먼저'}</option>
+        {ccPreferencePositions.map(([id,role])=><option key={id} value={id} disabled={id===values.position}>{id} · {role}</option>)}
+      </select>
+    </label>
+    <p className="pref-help" aria-live="polite" data-secondary-note="">{secondaryNote}</p>
+    {values.keeperBlocked && [values.position,values.secondaryPosition].includes('골레이로')&&
+      <p className="pref-warn">운영진이 골키퍼 불가로 설정했어요. 선호 포지션은 저장되지만 자동 배정에서 골키퍼 후보로 반영되지 않아요.</p>}
+    <div className="pref-feet">
+      <div className="pref-top">
+        <h3>양발 사용도</h3>
+        <span className="pref-grade" role="status">주발 · <span data-foot-label="">{foot||'선택 중'}</span></span>
+      </div>
+      <p className="pref-help">1점은 거의 쓰지 않는 발, 5점은 아주 편한 발이에요. 두 점수가 같으면 양발로 표시해요.</p>
+      {ccFootSides.map(([key,side])=><div key={key} className="pref-scale">
+        <span>{side}</span>
+        <div className="pref-choices" role="group" aria-label={side+' 사용도'}>
+          {[1,2,3,4,5].map(n=><button key={n} type="button" aria-label={side+' '+n+'점'} data-side={key} data-score={n} disabled={locked} aria-pressed={values[key]===n} onClick={()=>onChange(key,n)}>{n}</button>)}
+        </div>
+      </div>)}
+    </div>
+    <p className="pref-help" style={{marginTop:13}}>저장하면 누구나 선수 상세에서 볼 수 있어요. 자동 레벨에는 반영되지 않아요.</p>
+    {conflict?<div role="alert" className="pref-warn">
+      다른 곳에서 먼저 수정했어요. 최신 정보를 불러온 뒤 다시 선택해 주세요.
+      <button type="button" onClick={onReload} style={{marginTop:8}}>최신 정보 불러오기</button>
+    </div>:error?<div className="pref-warn" role="alert">{error}</div>:null}
+    <div className="pref-buttons">
+      <button data-cc-cancel-prefs="" type="button" onClick={onCancel} disabled={busy}>취소</button>
+      <button data-cc-save-prefs="" type="submit" className="pref-save" disabled={locked||!valid}>{busy?'저장 중…':'내 프로필 저장'}</button>
+    </div>
+  </form>;
+}
+
+function ccCanSetProfile(ctx,p){
+  return !!(ctx.easy && ctx.me && !ctx.user && p && p.group!=='게스트' && ccSame(ctx.me.id,p.id));
+}
+function CCPlayerPreferences({ctx,player}){
+  const p=player.ccProfile||{};
+  const own=ccCanSetProfile(ctx,player);
+  const version=ctx.entries.find(row=>row.kind==='profile'&&ccSame(row.key,player.id))?.version||0;
+  const read=()=>({version,position:p.position||'',secondaryPosition:ccSecondaryPosition(p),keeperBlocked:p.keeper==='불가',leftFoot:ccFootScore(p.leftFoot),rightFoot:ccFootScore(p.rightFoot)});
+  const [draft,setDraft]=useState(null);
+  const [secondaryNote,setSecondaryNote]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [saved,setSaved]=useState(null);
+  const pending=React.useRef(false);
+  const open=()=>{setSecondaryNote('');setDraft(read());setError('');setSaved(null);};
+  const submit=async()=>{
+    if(!own || !draft || draft.version!==version || pending.current)return;
+    pending.current=true;setBusy(true);setError('');
+    try{
+      const {position,leftFoot,rightFoot}=draft;
+      const result=await ctx.saveMyProfile(player.id,{position,secondaryPosition:draft.secondaryPosition||null,leftFoot,rightFoot},draft.version);
+      setSaved(result);setDraft(null);
+    }catch(e){setError(e.message||'저장에 실패했어요. 다시 시도해 주세요.');}
+    finally{pending.current=false;setBusy(false);}
+  };
+  if(own&&draft)return <CCPreferenceForm dark={ctx.darkMode} values={draft}
+    secondaryNote={secondaryNote}
+    onChange={(key,value)=>{
+      if(key==='secondaryPosition'&&value===draft.position)return;
+      const clear=key==='position'&&value===draft.secondaryPosition;
+      if(key==='secondaryPosition'||key==='position')setSecondaryNote(clear?value+'를 주 포지션으로 옮겨서 부 포지션을 비웠어요.':'');
+      setDraft(prev=>({...prev,[key]:value,...(clear?{secondaryPosition:''}:{})}));
+      setError('');
+    }}
+    onSave={submit} onCancel={()=>{setDraft(null);setError('');}} busy={busy} error={error}
+    conflict={!busy&&draft.version!==version} onReload={open}/>;
+  const foot=ccPreferredFoot(p);
+  if(!own&&!p.position&&!p.foot&&!foot)return null;
+  const secondary=ccSecondaryPosition(p);
+  return <section className="cc-pref" data-cc-prefs-summary="" aria-label="선호 포지션과 주발">
+    <CCPreferenceStyle dark={ctx.darkMode}/>
+    <div className="pref-top">
+      <h3>포지션과 주발</h3>
+      {own&&<button type="button" data-cc-edit-prefs="" onClick={open}>포지션·주발 수정</button>}
+    </div>
+    <div className="pref-pair">
+      <span><em>주 포지션</em>{p.position||'미설정'}</span>
+      {(secondary||own)&&<span data-cc-sub-role=""><em>부 포지션</em>{secondary||'없음'}</span>}
+      {(foot||p.foot)&&<span><em>주발</em>{foot||p.foot}</span>}
+    </div>
+    {foot?<div className="pref-meters">
+      {ccFootSides.map(([key,label])=><div className="pref-meter" key={key}>
+        {label}<span aria-hidden="true">{[1,2,3,4,5].map(n=><i className={n<=p[key]?'on':''} key={n}/>)}</span>
+        <strong>{p[key]} / 5</strong>
+      </div>)}
+    </div>:own&&<p className="pref-help">주 포지션과 양발 점수를 설정해 주세요. 부 포지션은 선택 사항이에요.</p>}
+    {own&&saved&&<p className="pref-result" role="status">
+      {version===saved.version?'프로필을 저장했어요.':version>saved.version?'다른 곳에서 수정한 최신 프로필이에요.':'저장했어요. 최신 정보가 표시되지 않으면 새로고침해 주세요.'}
+    </p>}
   </section>;
 }
 
