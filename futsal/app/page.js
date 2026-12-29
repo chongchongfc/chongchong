@@ -26,7 +26,7 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
 
 // 업데이트 공지 버전 및 내역
-const APP_UPDATE_VERSION = '2026.12.24-1';
+const APP_UPDATE_VERSION = '2026.12.30-unlimited';
 
 // 경기 장소 파싱/조합 (1줄: 지도 검색용 구장명, 2줄~: 상세 주소/구장 안내)
 const parseMatchLocation = (raw) => {
@@ -7760,7 +7760,7 @@ export default function FutsalCloudApp() {
         </div>
       )}
 
-      {showUpdateModal && <CCUpdateGuide dark={darkMode} isAdmin={isAdmin} onClose={()=>{
+      {showUpdateModal && <CCUpdateGuide unlimited={cc.approval_unlimited} dark={darkMode} isAdmin={isAdmin} onClose={()=>{
         try{localStorage.setItem('chong2_update_dismissed',APP_UPDATE_VERSION);}catch{}
         setShowUpdateModal(false);
       }}/>}
@@ -8002,7 +8002,7 @@ function CCNavigation({active, isAdmin, onChange, dark, clubTabs}) {
   </>;
 }
 
-function CCUpdateGuide({dark, isAdmin, onClose}) {
+function CCUpdateGuide({dark, isAdmin, unlimited, onClose}) {
   const ref=React.useRef(null);
   useEffect(()=>{
     const box=ref.current;
@@ -8039,7 +8039,13 @@ function CCUpdateGuide({dark, isAdmin, onClose}) {
           style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:'50%',background:'var(--wash)',color:'var(--sub)',flexShrink:0}}><X size={18}/></button>
       </div>
       <div className="cc-update-body">
-        <section className="cc-how">
+        {unlimited && <section className="cc-how">
+          <h3 style={{color:'var(--accent)'}}>간편 인증 요청은 이제 만료되지 않아요</h3>
+          <p>신청은 한 번이면 돼요. 승인 후 <b>신청한 브라우저</b>로 다시 열면 자동으로 연결돼요. 기다리는 동안에도 일반 투표는 그대로 이용하세요.</p>
+          <p>전에 만료됐다면 같은 브라우저로 열어 보세요. <b>승인 대기 중</b>이면 다시 신청할 필요가 없어요. 인증 완료나 대기 표시가 모두 없다면 새로 신청해 주세요.</p>
+          {isAdmin && <p>운영진은 <b>운영실 → 운영 현황 → 인증 요청 관리</b>에서 복구된 요청과 30일 이상 대기한 요청을 따로 확인할 수 있어요.</p>}
+        </section>}
+        <section className={unlimited?'cc-news':'cc-how'}>
           <h3 style={{color:'var(--accent)'}}>내 카드에서 포지션과 양발 점수를 확인해요</h3>
           <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>으로 들어가세요. 처음에는 <b>포지션·주발 설정</b>에서 주 포지션과 양발 점수를 저장하세요. 부 포지션은 선택 사항이에요.</p>
           <p>저장한 뒤에는 내 카드 아래의 <b>포지션·주발 수정</b>으로 바꿀 수 있어요. 점수가 더 높은 발은 금색이고 동점이면 양쪽 모두 금색이에요.</p>
@@ -8140,7 +8146,7 @@ function useCCStore(activeTab) {
     if(secret && data.invalid_device){
       ccForgetDevice(secret);
       setEasyNote(({rejected:'운영진이 요청을 거절했어요. 본인 이름을 확인한 뒤 다시 요청하세요.',
-        expired:'인증 또는 요청 기한이 지났어요. 다시 요청할 수 있어요.',
+        expired:'이 브라우저의 이전 인증이 만료됐어요. 간편 인증에서 다시 요청해 주세요.',
         replaced:'다른 브라우저로 교체되어 이곳의 연결이 해제됐어요.',cancelled:'요청을 취소했어요.'})[data.request?.status]||'이 브라우저의 연결이 해제됐어요. 다시 승인 요청을 보낼 수 있어요.');
     }
     if(full){
@@ -8814,6 +8820,19 @@ function ccDeviceHint(){
  const app=/KAKAOTALK/i.test(ua)?'카카오톡':/SamsungBrowser/i.test(ua)?'삼성 인터넷':/Edg/i.test(ua)?'Edge':/Firefox|FxiOS/i.test(ua)?'Firefox':/Chrome|CriOS/i.test(ua)?'크롬':/Safari/i.test(ua)?'Safari':'브라우저';
  return (os+' '+app).trim();
 }
+// 신청 경과일은 실제로 지난 24시간 단위입니다. 이전 SQL의 기한은 전환 기간에만 사용합니다.
+function ccRequestAge(link,now=Date.now()){
+ const start=Date.parse(link?.requested_at);
+ if(!Number.isFinite(start))return {days:0,text:'요청 일시 확인 필요'};
+ const elapsed=Math.max(now-start,0);
+ const days=Math.floor(elapsed/86400000);
+ const hours=Math.floor(elapsed/3600000);
+ const minutes=Math.floor(elapsed/60000);
+ return {days,text:days?days+'일 전':hours?hours+'시간 전':minutes?minutes+'분 전':'방금 전'};
+}
+function ccPendingOpen(link,now=Date.now()){
+ return link?.status==='pending' && (link.expires_at==null || Date.parse(link.expires_at)>now);
+}
 function CCPendingStatus({ctx}){
  const r=ctx.request;
  if(r?.status!=='pending')return null;
@@ -8821,14 +8840,14 @@ function CCPendingStatus({ctx}){
  const time=iso=>new Date(iso).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
  return <section className="cc-box space-y-3" aria-live="polite">
    <div className="cc-row justify-between"><h3 className="cc-title">운영진 승인 대기 중</h3>
-     <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/15 text-amber-600">48시간 유효</span>
+     <span className="text-xs font-bold px-3 py-1 rounded-full" style={{background:'#e1f3ee',color:'#0c614c'}}>{r.expires_at==null?'만료 없음':'기한 확인'}</span>
    </div>
    <div className="rounded-2xl bg-blue-500/10 px-4 py-3">
      <p className="font-bold break-words">{p?.name||'회원'} · {r.label}</p>
-     <p className="cc-note mt-1">{time(r.requested_at)} 요청 · {time(r.expires_at)} 만료 (한국 시간)</p>
+     <p className="cc-note mt-1">{ccApprovalDate(r.requested_at)} 요청{r.expires_at!=null?' · '+time(r.expires_at)+' 만료':''} (한국 시간)</p>
    </div>
-   <p className="text-sm font-semibold">요청을 보냈어요. 따로 연락할 필요 없이 이 창을 닫아도 돼요.</p>
-   <p className="cc-note">승인 후 이 브라우저에서 자동으로 연결돼요. 기다리는 동안에도 일반 경기에는 투표할 수 있어요.</p>
+   <p className="text-sm font-semibold">{r.reopened_at?'이전에 만료된 요청을 복구했어요. 다시 신청하지 않아도 돼요.':'창을 닫아도 신청은 유지돼요.'}</p>
+   <p className="cc-note">승인 후 이 브라우저에서 자동으로 연결돼요. 사이트 데이터를 지우면 다시 신청해야 해요. 일반 투표는 지금도 가능해요.</p>
    <div className="cc-row"><button type="button" className="cc-btn2" onClick={()=>ctx.refresh(true)}>승인 확인</button>
     <button type="button" className="cc-btn2" onClick={ctx.disconnect}>요청 취소</button></div>
  </section>;
@@ -8890,7 +8909,7 @@ function CCEasyModal({ctx,initial,onClose}){
           value={code} onChange={e=>{setCode(e.target.value); setError('')}}/>
        </label><p className="cc-note">발급 후 7일 이내 한 번 사용 가능해요. 하이픈 없이도 입력할 수 있어요.</p></>:
        <div className="bg-blue-500/10 rounded-xl p-3 text-sm leading-relaxed">
-         <b>인증 요청하기</b>를 누르면 운영진이 홈페이지에서 확인해요. 카톡으로 번호를 보낼 필요가 없어요. 승인 후 이 브라우저에서 자동으로 연결돼요. 한 사람당 브라우저 두 개까지 신청할 수 있어요.
+         <b>인증 요청하기</b>를 누르면 운영진이 홈페이지에서 확인해요. {ctx.approval_unlimited?'요청은 기한 없이 대기하며 직접 취소할 수도 있어요. ':''}카톡으로 번호를 보낼 필요가 없어요. 승인 후 이 브라우저에서 자동으로 연결돼요.
        </div>}
        {error && <p role="alert" className="text-sm font-bold text-rose-500">{error}</p>}
        <button type="submit" className="cc-btn w-full" disabled={busy}>{busy?'확인 중…':backup?'인증 완료':'인증 요청하기'}</button>
@@ -8915,10 +8934,17 @@ function CCEasyStatus({ctx}){
  return null;
 }
 function CCApprovalsNotice({ctx}){
- const count=ctx.links.filter(x=>x.status==='pending').length;
- if(!ctx.isAdmin||!count)return null;
+ if(!ctx.isAdmin)return null;
+ const now=Date.now();
+ const requests=ctx.links.filter(x=>ccPendingOpen(x,now));
+ const count=requests.length;
+ if(!count)return null;
+ const older=requests.filter(x=>ccRequestAge(x,now).days>=30).length;
+ const restored=requests.filter(x=>x.reopened_at).length;
  return <div className="cc-row justify-between rounded-2xl p-3 bg-amber-500/10">
-  <span className="text-sm font-bold" role="status">승인 대기 중인 인증 요청 {count}건</span>
+  <span className="text-sm font-bold" role="status">승인 대기 중인 인증 요청 {count}건
+    {(older>0||restored>0)&&<span className="cc-note block">{[restored?'복구된 요청 '+restored+'건':'',older?'30일 이상 '+older+'건':''].filter(Boolean).join(' · ')}</span>}
+  </span>
   <button type="button" className="cc-btn2" onClick={()=>{ctx.navigate('hub');ccScrollAdmin();}}>요청 확인하기</button>
  </div>
 }
@@ -8930,7 +8956,7 @@ function CCApprovalAdmin({ctx}) {
 }
 
 const ccApprovalActions = {
-  request:'연결 요청', approve:'승인', reject:'거절', cancel:'요청 취소',
+  request:'연결 요청', restore:'만료 요청 복구', approve:'승인', reject:'거절', cancel:'요청 취소',
   revoke:'운영진 해제', disconnect:'본인 해제', expire:'기한 만료', replace:'기기 교체',
   redeem:'코드 인증', issue:'코드 발급', reissue:'코드 재발급', invalidate:'인증 무효화'
 };
@@ -8943,21 +8969,31 @@ function CCApprovalRequest({link,person,locked,active,duplicates,now,busy,decide
   const [removeId,setRemoveId] = useState('');
   const replace = active.length===2;
   const removal = replace ? active.find(x=>String(x.id)===removeId) : null;
-  const remaining = Date.parse(link.expires_at)-now;
-  const valid = remaining>0;
+  const valid = ccPendingOpen(link,now);
+  const age=ccRequestAge(link,now);
+  const old=age.days>=30;
+  const restored=!!link.reopened_at;
   const badge = active.length===0 ? '첫 번째 연결' : active.length===1 ? '두 번째 연결' : '세 번째 요청 · 교체 필요';
   const canApprove = !locked && !busy && valid && active.length<=2 && (!replace || !!removal);
   const tone = !active.length ? 'bg-emerald-500/15' : active.length===1 ? 'bg-sky-500/15' : 'bg-amber-500/20';
-  return <article data-cc-request={link.id} data-cc-pid={link.pid} aria-label={person+' 연결 요청'} className="p-4 space-y-3 rounded-2xl border border-slate-400/30">
+  return <article data-cc-request={link.id} data-cc-pid={link.pid} data-cc-old={old?'true':undefined} data-cc-reopened={restored?'true':undefined} style={old?{borderColor:'#df8d31',boxShadow:'inset 3px 0 0 #df8d31'}:undefined} aria-label={person+' 연결 요청'} className="p-4 space-y-3 rounded-2xl border border-slate-400/30">
     <div className="cc-row justify-between">
       <strong className="text-base">{person}</strong>
       <span className={'px-2.5 py-1 rounded-full font-bold text-xs '+tone}>{badge}</span>
     </div>
     {duplicates>1 && <p className="bg-amber-500/15 p-2.5 rounded-xl font-bold text-sm">같은 선수의 대기 요청 {duplicates}건 · 중복 요청은 어떤 브라우저인지 확인한 뒤 승인하세요.</p>}
     <div className="rounded-xl px-3 py-2 bg-slate-400/10">
-      <p className="font-bold break-words">{link.label}</p>
-      <p className="cc-note">요청 {ccApprovalDate(link.requested_at)} · 현재 연결 {active.length}/2</p>
-      <p className="cc-note">만료 {ccApprovalDate(link.expires_at)}</p>
+      <div className="cc-row justify-between">
+        <strong className="break-words" style={{minWidth:0}}>{link.label}</strong>
+        <span className="text-xs font-bold" style={old?{color:'#8a4004',background:'#ffebca',borderRadius:7,padding:'4px 8px'}:undefined}>{age.text}{old?' · 30일 이상 대기':''}</span>
+      </div>
+      <p className="cc-note">요청 {ccApprovalDate(link.requested_at)}</p>
+      {link.expires_at!=null && <p className="cc-note">이전 설정 · {ccApprovalDate(link.expires_at)} 만료</p>}
+      {restored && <div className="mt-2 text-xs rounded-xl p-3" style={{background:link.reopened_seen_at?'#dcf6eb':'#fff2d7',color:link.reopened_seen_at?'#075f4b':'#783a06',lineHeight:1.7}}>
+        <strong className='block'>복구된 요청</strong><b>{link.reopened_seen_at?'원래 브라우저 접속 확인':'원래 브라우저 접속 미확인'}</b>
+        <p>{link.reopened_seen_at?'첫 접속 '+ccApprovalDate(link.reopened_seen_at):'회원이 같은 브라우저로 접속하면 표시가 바뀌어요. 대기 표시가 사라져 재신청했다면 새 요청만 승인하세요.'}</p>
+      </div>}
+      {old&&<p className="cc-note mt-1">지금도 본인이 사용하는 브라우저인지 확인한 뒤 승인하세요.</p>}
     </div>
     {locked ? <p className="cc-note">{locked}</p> : <>
       {!valid && <p className="cc-note">요청 기한을 확인하고 목록을 새로고침하세요.</p>}
@@ -9013,7 +9049,7 @@ function CCApprovalPanel({ctx}) {
     return [p?.name || '이전 회원',p?.gender,p ? (p.group || '일반') : '',String(pid??'').slice(-6)].filter(Boolean).join(' · ');
   };
   const links=ctx.links||[];
-  const pending=links.filter(x=>x.status==='pending' && !(Date.parse(x.expires_at)<=now))
+  const pending=links.filter(x=>ccPendingOpen(x,now))
     .sort((a,b)=>Date.parse(a.requested_at)-Date.parse(b.requested_at));
   const active=links.filter(x=>x.status==='active').sort((a,b)=>Date.parse(a.approved_at)-Date.parse(b.approved_at));
   const history=[...(ctx.history||[])].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
@@ -9035,7 +9071,8 @@ function CCApprovalPanel({ctx}) {
     const count=byPlayer.get(pid)?.length||0;
     if(!contains(pid,link.label,link.id))return false;
     return filter==='all'||(filter==='first'&&count===0)||(filter==='second'&&count===1)||
-      (filter==='replace'&&count>=2)||(filter==='multi'&&waiting.get(pid)>1);
+      (filter==='replace'&&count>=2)||(filter==='multi'&&waiting.get(pid)>1)||
+      (filter==='old'&&ccRequestAge(link,now).days>=30)||(filter==='reopened'&&!!link.reopened_at);
   });
   const memberRows=[...byPlayer].filter(([pid,devices])=>
     contains(pid,...devices.flatMap(x=>[x.label,x.id])) &&
@@ -9045,21 +9082,25 @@ function CCApprovalPanel({ctx}) {
   const events=history.filter(item=>(filter==='all'||item.action===filter) &&
     contains(item.pid,item.label,item.actor,ccApprovalActions[item.action],ccApprovalDate(item.at)));
   const displays=tab==='pending'?queue.length:tab==='active'?memberRows.length:events.length;
-  const filters = tab==='pending'?{first:'첫 번째 연결',second:'두 번째 연결',replace:'기기 교체 필요',multi:'여러 건 요청'}:
+  const filters = tab==='pending'?{first:'첫 번째 연결',second:'두 번째 연결',replace:'기기 교체 필요',multi:'여러 건 요청',reopened:'복구된 요청',old:'30일 이상 대기'}:
     tab==='active'?{one:'기기 1대',two:'기기 2대 이상',request:'승인으로 연결',code:'코드로 연결'}:ccApprovalActions;
   const switchTo=next=>{if(tab===next)return;setFilter('all');setSearch('');setTab(next);setMessage('');};
   async function decide(action,link,remove=null) {
     if(!ctx.isAdmin || lockText(link.pid) || inFlight.current)return;
     const current=links.find(l=>String(l.id)===String(link.id) && String(l.pid)===String(link.pid));
     if(!current || current.status!==(action==='revoke'?'active':'pending'))return;
-    if(action!=='revoke' && !(Date.parse(current.expires_at)>Date.now())) {
-      setNow(Date.now());setMessage('처리 기한이 지난 요청이에요. 새로 요청해 주세요.');return;
+    if(action!=='revoke' && !ccPendingOpen(current)) {
+      setNow(Date.now());setMessage('이전 설정에서 기한이 지난 요청이에요. 목록을 새로고침하세요.');return;
     }
     const devices=byPlayer.get(String(link.pid))||[];
     if(action==='approve' && (devices.length>2 || (devices.length===2 && !devices.some(x=>remove && x.id===remove.id)) ||
        (devices.length<2 && remove)))return;
+    const caution=[
+      current.reopened_at?(current.reopened_seen_at?'이전에 만료됐다가 복구된 요청이에요.':'복구 후 원래 브라우저의 접속이 아직 확인되지 않았어요. 연결 정보가 지워졌다면 새 요청을 승인해야 해요.'):'',
+      ccRequestAge(current).days>=30?'신청한 지 30일 이상 지났어요.':''
+    ].filter(Boolean).join('\n');
     const prompt=action==='approve'?
-      (remove?'기존 기기 '+ccDeviceSummary(remove)+' 연결을 즉시 해제하고 이 요청을 승인할까요?':null):
+      [caution,remove?'기존 기기 '+ccDeviceSummary(remove)+' 연결을 즉시 해제하고 이 요청을 승인할까요?':caution?'본인이 현재 사용하는 브라우저임을 확인했나요? 이 요청을 승인할까요?':''].filter(Boolean).join('\n\n'):
       action==='reject'?'이 요청을 거절할까요? 이미 연결된 기기는 유지돼요.':
       '선택한 기기만 즉시 해제할까요? 다시 이용하려면 새 인증이 필요해요.';
     if(prompt && !window.confirm(person(link.pid)+'\n'+ccDeviceSummary(link)+'\n\n'+prompt))return;
@@ -9074,14 +9115,15 @@ function CCApprovalPanel({ctx}) {
   return <section id="cc-approval-admin" className="cc-box space-y-4 scroll-mt-24" aria-labelledby="cc-approval-heading" aria-busy={!!busy}>
     <div className="cc-row justify-between">
       <div><h2 className="cc-title" id="cc-approval-heading">인증 요청 관리</h2>
-        <p className="cc-note">회원 한 명당 브라우저 2개까지 · 한국 시간 기준</p></div>
+        <p className="cc-note">{ctx.approval_unlimited?'승인 기한 없음 · ':''}브라우저 2개까지 · 한국 시간 기준</p></div>
       {ctx.refresh && <button type="button" className="cc-btn2" disabled={!!busy} onClick={()=>{setNow(Date.now());ctx.refresh();}}>목록 새로고침</button>}
     </div>
+    {!ctx.approval_unlimited&&<p role="alert" className="text-sm rounded-xl p-3" style={{background:'#fff2d7',color:'#783a06'}}>이전 승인 설정이 적용 중이에요. Supabase에서 무기한 승인 SQL을 실행한 뒤 목록을 새로고침하세요.</p>}
     <div role="group" aria-label="인증 관리 보기" className="cc-row">
       {[['pending','승인 대기',pending.length],['active','연결 관리',active.length],['history','인증 이력',history.length]].map(([key,name,n])=>
         <button key={key} type="button" data-cc-tab={key} className={tab===key?'cc-btn':'cc-btn2'} aria-pressed={tab===key} disabled={!!busy} onClick={()=>switchTo(key)}>{name} <span className="tabular-nums">{n}</span></button>)}
     </div>
-    <p className="cc-note">{tab==='pending'?'이름과 브라우저 별칭은 요청자가 선택할 수 있어요. 요청 시각과 기존 연결을 살펴보고 중복되거나 낯선 요청은 승인 전에 본인에게 확인하세요.':
+    <p className="cc-note">{tab==='pending'?'먼저 신청한 순서로 표시해요. 이름과 브라우저 별칭은 신청자가 입력하므로 중복되거나 낯선 요청은 본인에게 확인하세요.':
       tab==='active'?'총 '+byPlayer.size+'명 · 연결된 브라우저 '+active.length+'개. 같은 휴대폰에서도 브라우저가 다르면 별도 기기로 계산해요.':
       '최근 처리부터 보여 드려요. 예비 코드 원문은 이력에 표시하지 않아요.'}</p>
     <div className="cc-grid">
