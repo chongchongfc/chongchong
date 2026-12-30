@@ -26,7 +26,7 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 // --------------------------------------------------------
 
 // 업데이트 공지 버전 및 내역
-const APP_UPDATE_VERSION = '2026.12.30-unlimited';
+const APP_UPDATE_VERSION = '2026.12.30-duo';
 
 // 경기 장소 파싱/조합 (1줄: 지도 검색용 구장명, 2줄~: 상세 주소/구장 안내)
 const parseMatchLocation = (raw) => {
@@ -301,6 +301,92 @@ const getHistoricalTrend = (player, records, schedules, allPlayers) => {
     };
   });
 };
+
+// 합작 골은 같은 득점 이벤트의 두 ID로만 판정합니다. 출전 횟수나 총점으로 조합을 추정하지 않습니다.
+function ccDuoEvents(entries,players,completed){
+  const members=new Map(players.filter(p=>p.group!=='게스트').map(p=>[String(p.id),p]));
+  const played=new Map();
+  for(const r of completed){
+    if(!played.has(r.date))played.set(r.date,new Set());
+    played.get(r.date).add(String(r.player_id));
+  }
+  const names=new Map();
+  for(const p of members.values())names.set(p.name,(names.get(p.name)||0)+1);
+  const label=id=>{const name=members.get(id).name;return name+(names.get(name)>1?' #'+id:'');};
+  const result=[];
+  for(const {kind,key:date,body} of entries){
+    const present=played.get(date);
+    if(kind!=='board'||!present||!Array.isArray(body?.rounds))continue;
+    const seen=new Set();
+    for(const r of body.rounds){
+      if(!r||r.legacy||!Array.isArray(r.events)||!Array.isArray(r.roster))continue;
+      const teams=new Map(r.roster.filter(Boolean).map(p=>[String(p.id),Number(p.team)]));
+      for(const e of r.events){
+        if(!e?.id||e.type!=='goal'||e.linked!==true||seen.has(e.id))continue;
+        const from=String(e.assisterId||''),to=String(e.scorerId||''),team=Number(e.teamNo);
+        if(!from||!to||from===to||!members.has(from)||!members.has(to)||!present.has(from)||!present.has(to))continue;
+        if(!(team>0)||teams.get(from)!==team||teams.get(to)!==team)continue;
+        seen.add(e.id);
+        result.push({date,from,to,fromName:label(from),toName:label(to)});
+      }
+    }
+  }
+  return result;
+}
+function ccRankDuos(events,prefix=''){
+  const pairs=new Map();
+  for(const ev of events){
+    if(prefix&&!ev.date.startsWith(prefix))continue;
+    const forward=ev.from<ev.to;
+    const [a,b]=forward?[ev.from,ev.to]:[ev.to,ev.from];
+    const key=JSON.stringify([a,b]);
+    if(!pairs.has(key))pairs.set(key,{key,a,b,nameA:forward?ev.fromName:ev.toName,nameB:forward?ev.toName:ev.fromName,
+      count:0,ab:0,ba:0,days:new Set()});
+    const pair=pairs.get(key);
+    pair.count++;pair[forward?'ab':'ba']++;
+    pair.days.add(ev.date);
+  }
+  return Array.from(pairs.values()).sort((a,b)=>b.count-a.count||b.days.size-a.days.size||a.key.localeCompare(b.key,'ko',{numeric:true}));
+}
+function CCDuoStats({events,darkMode}){
+  const theme=getTheme(darkMode);
+  const [selected,setSelected]=useState('');
+  const years=Array.from(new Set(events.map(e=>e.date.slice(0,4)))).sort().reverse();
+  const months=Array.from(new Set(events.map(e=>e.date.slice(0,7)))).sort().reverse();
+  const period=years.includes(selected)||months.includes(selected)?selected:'';
+  const best=ccRankDuos(events,period).slice(0,5);
+  return <Card title={<><Sparkles size={18} className="text-amber-500"/> 최고의 듀오 TOP 5</>} subtitle="두 선수가 서로 도와 만든 골을 합산해요. 화살표는 도움 → 득점 순서예요." darkMode={darkMode}>
+    <div className="cc-row justify-between mb-3">
+      <span className="cc-note">종료 경기 · 정식 회원 간 합작 골</span>
+      <select className="cc-input" style={{width:'auto',maxWidth:'100%'}} aria-label="듀오 집계 기간" value={period} onChange={e=>setSelected(e.target.value)}>
+        <option value="">전체 기간</option>
+        {years.map(yr=><optgroup key={yr} label={yr+'년'}>
+          <option value={yr}>{yr}년 전체</option>
+          {months.filter(m=>m.startsWith(yr)).map(m=><option key={m} value={m}>{yr}년 {Number(m.slice(5))}월</option>)}
+        </optgroup>)}
+      </select>
+    </div>
+    {best.length>0?<ol className="space-y-2" data-cc-duos="">
+      {best.map((item,i)=><li key={item.key} className={theme.subcard+' p-3.5 flex gap-3 items-start'}>
+        <b className={'w-6 h-6 rounded-full shrink-0 inline-flex items-center justify-center text-xs '+(i===0?'bg-amber-300 text-amber-950':'bg-blue-500/15 '+theme.textTitle)}>{i+1}</b>
+        <div style={{minWidth:0,flex:1,overflowWrap:'anywhere'}}>
+          <div className="cc-row justify-between">
+            <strong className={theme.textTitle+' text-sm'}>{item.nameA} × {item.nameB}</strong>
+            <b className={theme.textTitle+' text-sm tabular-nums'}>합작 {item.count}골</b>
+          </div>
+          <div className="cc-row mt-1 text-xs">
+            <span className={theme.textSub}>{item.nameA} → {item.nameB} <b className={theme.textTitle}>{item.ab}골</b></span>
+            <span className={theme.textSub}>{item.nameB} → {item.nameA} <b className={theme.textTitle}>{item.ba}골</b></span>
+          </div>
+        </div>
+      </li>)}
+    </ol>:<p className={theme.textSub+' py-4 text-sm'}>아직 함께 만든 골이 없어요. 득점자와 도움 선수가 한 골에 기록되면 여기에 표시돼요.</p>}
+    <details className="mt-3 text-xs">
+      <summary className={theme.textSub+' cursor-pointer py-1'}>집계 기준 보기</summary>
+      <p className={theme.textSub+' leading-relaxed mt-1'}>공유 전광판에서 개인 기록에 반영한 골 중 두 선수의 출석과 같은 팀이 확인된 라운드만 집계해요. 동률이면 합작 골을 기록한 경기일이 많은 순서예요. 점수만 올린 골과 따로 입력한 개인 기록은 제외돼요.</p>
+    </details>
+  </Card>;
+}
 
 // --- 환상의 콤비 & 라이벌 분석 ---
 const getPlayerChemistryAndRival = (player, allPlayers, allRecords, schedules) => {
@@ -1087,7 +1173,7 @@ const downloadSeasonAwardImage = ({ periodLabel, matchCount, awards }) => {
     { icon: '👟', title: '도움왕 (TOP ASSISTER)', name: awards.topAssister ? awards.topAssister.name : '-', stat: awards.topAssister ? `${awards.topAssister.assists}도움` : '-', color: '#34D399' },
     { icon: '🗓️', title: '개근왕 (IRON MAN)', name: awards.topAttendance ? awards.topAttendance.name : '-', stat: awards.topAttendance ? `${awards.topAttendance.attendance}회 출석` : '-', color: '#FBBF24' },
     { icon: '📈', title: '효율왕 · MIP (경기당 공포)', name: awards.mip ? awards.mip.name : '-', stat: awards.mip ? `경기당 ${awards.mip.ppg}공포` : '-', color: '#C084FC' },
-    { icon: '🤝', title: '최고의 콤비 (BEST DUO)', name: awards.bestDuo ? `${awards.bestDuo.nameA} × ${awards.bestDuo.nameB}` : '-', stat: awards.bestDuo ? `같은 팀 ${awards.bestDuo.count}회` : '-', color: '#F472B6' },
+    { icon: '🤝', title: '최고의 듀오 (BEST DUO)', name: awards.bestDuo ? `${awards.bestDuo.nameA} × ${awards.bestDuo.nameB}` : '-', stat: awards.bestDuo ? `합작 ${awards.bestDuo.count}골` : '-', color: '#F472B6' },
   ];
 
   items.forEach((item, idx) => {
@@ -1106,7 +1192,7 @@ const downloadSeasonAwardImage = ({ periodLabel, matchCount, awards }) => {
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '900 22px sans-serif';
-    ctx.fillText(item.name, 58, y + 66);
+    ctx.fillText(item.name, 58, y + 66, W - 246);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = item.color;
@@ -1826,7 +1912,7 @@ const MoveTeamModal = ({ player, currentTeam, teamCount, onMove, onClose, darkMo
   );
 };
 
-const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatches, onClose, darkMode }) => {
+const PlayerDetailModal = ({ ctx, duos=[], player, players, records, schedules, totalMatches, onClose, darkMode }) => {
   if (!player) return null;
   const theme = getTheme(darkMode);
   const history = records
@@ -1858,6 +1944,8 @@ const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatc
     [player, records, schedules, players]
   );
 
+  const bestPair=duos.find(x=>x.a===String(player.id)||x.b===String(player.id));
+  const ownA=bestPair?.a===String(player.id);
   const { bestPartner, rival } = useMemo(
     () => getPlayerChemistryAndRival(player, players, records, schedules),
     [player, players, records, schedules]
@@ -2004,17 +2092,25 @@ const PlayerDetailModal = ({ ctx, player, players, records, schedules, totalMatc
                 </div>
               </div>
 
-              {/* 환상의 콤비 */}
+              {bestPair&&<div className={theme.subcard+' p-4'} data-cc-player-duo="">
+                <p className="text-xs font-bold text-blue-500 flex items-center gap-1.5 mb-1.5"><Sparkles size={14}/> 나의 최고의 듀오</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className={theme.textTitle+' break-words'}>{ownA?bestPair.nameB:bestPair.nameA}</strong>
+                  <b className="text-sm tabular-nums">합작 {bestPair.count}골</b>
+                </div>
+                <p className={theme.textSub+' text-xs mt-1'}>내가 도운 골 {ownA?bestPair.ab:bestPair.ba}개 · 내가 넣은 골 {ownA?bestPair.ba:bestPair.ab}개</p>
+              </div>}
+              {/* 동반 출전 시 두 선수의 합산 성적 */}
               <div className={`${theme.subcard} p-4`}>
                 <p className="text-xs font-bold text-blue-500 flex items-center gap-1.5 mb-1.5">
-                  <Sparkles size={14} /> 환상의 콤비
+                  <Sparkles size={14} /> 같은 팀일 때 공격포인트
                 </p>
                 {bestPartner ? (
                   <div className="flex items-center justify-between">
                     <div>
                       <p className={`font-extrabold text-base ${theme.textTitle}`}>{bestPartner.player.name}</p>
                       <p className={`text-xs ${theme.textSub}`}>
-                        같은 팀 {bestPartner.sharedGames}경기 · 합작 {bestPartner.combinedPoints}공포
+                        같은 팀 {bestPartner.sharedGames}경기 · 합계 {bestPartner.combinedPoints}공포
                       </p>
                     </div>
                     <span className="text-xs font-bold bg-blue-500/15 text-blue-500 px-2.5 py-1 rounded-full tabular-nums">
@@ -2959,6 +3055,8 @@ export default function FutsalCloudApp() {
     [playerStats]
   );
 
+  const duoEvents = useMemo(()=>ccDuoEvents(shared.entries,players,completed),[shared.entries,players,completed]);
+  const allDuos = useMemo(()=>ccRankDuos(duoEvents),[duoEvents]);
   const clubTopCombos = useMemo(() => getClubTopCombos(players, completed), [players, completed]);
 
   const previousGameMVPs = useMemo(() => {
@@ -4107,17 +4205,11 @@ export default function FutsalCloudApp() {
       stats[p.id] = { id: p.id, name: p.name, goals: 0, assists: 0, attendance: 0 };
     });
 
-    const teamGroups = {};
     filtered.forEach(r => {
       if (stats[r.player_id]) {
         stats[r.player_id].goals += Number(r.goals || 0);
         stats[r.player_id].assists += Number(r.assists || 0);
         stats[r.player_id].attendance += 1;
-      }
-      if (Number(r.team) > 0) {
-        const key = `${r.date}_${r.team}`;
-        if (!teamGroups[key]) teamGroups[key] = [];
-        teamGroups[key].push(r.player_id);
       }
     });
 
@@ -4133,26 +4225,7 @@ export default function FutsalCloudApp() {
       .sort((a, b) => Number(b.ppg) - Number(a.ppg) || (b.goals + b.assists) - (a.goals + a.assists));
     const mip = mipCandidates[0] && Number(mipCandidates[0].ppg) > 0 ? mipCandidates[0] : null;
 
-    const duoCounts = {};
-    Object.values(teamGroups).forEach(ids => {
-      const uniq = Array.from(new Set(ids)).filter(id => stats[id]);
-      for (let i = 0; i < uniq.length; i++) {
-        for (let j = i + 1; j < uniq.length; j++) {
-          const [a, b] = [uniq[i], uniq[j]].sort();
-          const k = `${a}__${b}`;
-          duoCounts[k] = (duoCounts[k] || 0) + 1;
-        }
-      }
-    });
-    let bestDuo = null;
-    Object.entries(duoCounts).forEach(([k, count]) => {
-      if (!bestDuo || count > bestDuo.count) {
-        const [a, b] = k.split('__');
-        if (stats[a] && stats[b]) {
-          bestDuo = { nameA: stats[a].name, nameB: stats[b].name, count };
-        }
-      }
-    });
+    const bestDuo=ccRankDuos(duoEvents,prefix)[0]||null;
 
     return {
       periodLabel,
@@ -4165,7 +4238,7 @@ export default function FutsalCloudApp() {
         bestDuo
       }
     };
-  }, [completed, players, awardMode, awardYear, awardMonth]);
+  }, [completed, players, awardMode, awardYear, awardMonth, duoEvents]);
 
   useEffect(()=>{window.scrollTo(0,0);},[activeTab]);
   const clubTabs=ccClubTabs(cc);
@@ -5125,7 +5198,7 @@ export default function FutsalCloudApp() {
             </div>}
             <Card
               title="선수 목록"
-              subtitle="선수 이름을 누르면 FC 홀로그램 카드·콤비·레벨 추이를 볼 수 있어요"
+              subtitle="선수 이름을 누르면 FC 홀로그램 카드·듀오·레벨 추이를 볼 수 있어요"
               darkMode={darkMode}
               action={
                 isAdmin && (
@@ -5720,6 +5793,8 @@ export default function FutsalCloudApp() {
                   </div>
                 </div>
 
+                <CCAutoFinish ctx={cc} draft={{start_time:matchTimeStart,end_time:matchTimeEnd,cc_rules:ccRules}}
+                  onChange={autoFinish=>setCCRules(old=>({...old,autoFinish}))}/>
                 <CCPolicy rules={ccRules} setRules={setCCRules} ctx={cc} date={selectedDate}/>
                 <button
                   onClick={handleSaveSchedule}
@@ -6031,15 +6106,17 @@ export default function FutsalCloudApp() {
                     </button>
                     <button
                       onClick={handleCompleteMatch}
-                      className="bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors"
+                      disabled={!!schedules.find(s=>s.date===selectedDate)?.is_completed}
+                      className="disabled:opacity-60 disabled:cursor-default bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors"
                     >
-                      경기 종료
+                      {schedules.find(s=>s.date===selectedDate)?.is_completed?'종료된 경기':'경기 종료'}
                     </button>
                   </>
                 )}
               </div>
             </div>
 
+            {cc.canRecord&&<CCAutoFinish ctx={cc}/>}
             {cc.canRecord&&ccProposal&&<CCLineupPreview ctx={cc} proposal={ccProposal} onCancel={()=>setCCProposal(null)} onApply={applyTeamProposal}/>}
             {cc.canRecord&&<CCLineup ctx={cc} count={teamCount} mode={ccMode} setMode={setCCMode} pins={ccPins} setPins={setCCPins}/>}
             {/* 지난 경기 아카이브 빠른 조회 칩 */}
@@ -6805,9 +6882,9 @@ export default function FutsalCloudApp() {
                     accent: 'text-purple-500'
                   },
                   {
-                    icon: '🤝', label: '최고의 콤비',
+                    icon: '🤝', label: '최고의 듀오',
                     name: seasonAwardData.awards.bestDuo ? `${seasonAwardData.awards.bestDuo.nameA} × ${seasonAwardData.awards.bestDuo.nameB}` : '-',
-                    stat: seasonAwardData.awards.bestDuo ? `같은 팀 ${seasonAwardData.awards.bestDuo.count}회` : '기록 없음',
+                    stat: seasonAwardData.awards.bestDuo ? `합작 ${seasonAwardData.awards.bestDuo.count}골` : '기록 없음',
                     accent: 'text-pink-500'
                   },
                 ].map(item => (
@@ -6926,6 +7003,8 @@ export default function FutsalCloudApp() {
                 </div>
               </div>
             </div>
+
+            <CCDuoStats events={duoEvents} darkMode={darkMode}/>
 
             {/* 총총 FC 클럽 레코드 (명예의 기네스북) */}
             <Card title="🏅 총총 FC 클럽 레코드 (기네스북)" subtitle="역대 전체 경기 데이터 자동 집계 최고 기록" darkMode={darkMode}>
@@ -7070,7 +7149,7 @@ export default function FutsalCloudApp() {
             </div>
 
             {/* 환상의 콤비 TOP 5 */}
-            <Card title={<><Sparkles size={18} className="text-amber-500" /> 총총 FC 환상의 콤비 TOP 5</>} subtitle="같은 팀 2경기 이상 출전 조합의 경기당 합작 공격포인트 순위" darkMode={darkMode}>
+            <Card title={<><Sparkles size={18} className="text-amber-500" /> 한 팀일 때 공격포인트 TOP 5</>} subtitle="같은 팀으로 2경기 이상 출전한 두 선수의 골과 도움을 합산한 경기당 평균이에요." darkMode={darkMode}>
               {clubTopCombos.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {clubTopCombos.map((combo, idx) => (
@@ -7087,7 +7166,7 @@ export default function FutsalCloudApp() {
                           </span>
                         </div>
                         <p className={`text-xs ${theme.textSub}`}>
-                          같은 팀 {combo.sharedGames}경기 · 합작 {combo.combinedPoints}공포
+                          같은 팀 {combo.sharedGames}경기 · 합계 {combo.combinedPoints}공포
                         </p>
                       </div>
                       <span className="text-xs font-extrabold bg-blue-500/15 text-blue-500 px-2.5 py-1 rounded-full shrink-0 tabular-nums">
@@ -7602,7 +7681,7 @@ export default function FutsalCloudApp() {
       )}
 
       {detailPlayer && (
-        <PlayerDetailModal ctx={cc}
+        <PlayerDetailModal ctx={cc} duos={allDuos}
           player={players.find(p=>p.id===detailPlayer.id)||detailPlayer}
           players={players}
           records={completed}
@@ -7702,7 +7781,19 @@ export default function FutsalCloudApp() {
                   <p><strong className={theme.textTitle}>신입 회원</strong>은 일반 경기에서 로그인 없이 내 이름을 눌러 투표할 수 있어요. 명단에 이름이 없으면 먼저 초대한 분에게 알려 주세요.</p>
                   <p><strong className={theme.textTitle}>게스트</strong>는 따로 인증하지 않아도 돼요. 게스트를 받는 경기라면 초대한 회원에게 투표창에서 이름을 추가해 달라고 하세요.</p>
                   <p>본인 인증이 필요한 경기 신청, 내 포지션·주발 수정, 시상 투표와 개인 알림에 간편 인증을 사용해요.</p>
-                  <CCPlayerAuthHelp dark={darkMode}/>
+                  <CCPlayerAuthHelp dark={darkMode} connected={!!(cc.user||cc.easy)}>
+                    {cc.user ? (
+                      <p className="font-semibold">이메일 계정으로 로그인 중이에요.</p>
+                    ) : cc.easy ? (
+                      <p className="font-semibold">이 브라우저는 간편 인증을 완료했어요.</p>
+                    ) : (
+                      <button type="button" data-cc-guide-auth="" aria-haspopup="dialog"
+                        className="w-full rounded-xl py-3 px-2 text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white"
+                        onClick={()=>{setShowGuideModal(false);cc.openEasy();}}>
+                        {cc.request?.status==='pending'?'승인 대기 확인하기':'간편 인증 신청하기'}
+                      </button>
+                    )}
+                  </CCPlayerAuthHelp>
                 </div>
               </section>
 
@@ -7975,23 +8066,32 @@ function CCNavigation({active, isAdmin, onChange, dark, clubTabs}) {
       .cc-menu button:hover,.cc-sub button:hover{background:var(--nav-pale)}
       .cc-menu button[aria-current]{background:var(--nav-fill);color:var(--nav-on);font-weight:800}
       .cc-menu button:focus-visible,.cc-sub button:focus-visible{outline:2px solid var(--nav-on);outline-offset:-2px}
-      .cc-sub-wrap{max-width:1024px;margin:14px auto 0;padding:0 24px}
-      .cc-sub{grid-template-columns:repeat(var(--count),minmax(0,1fr));padding:4px;gap:3px;border-radius:15px}
-      .cc-sub button{font-size:14px;min-height:40px;border-radius:11px}
+      /* 주 메뉴의 좌우 여백에서 칸 간격의 절반을 빼면 각 버튼 중심이 정확히 10%, 30%, 50%, 70%, 90%에 옵니다. */
+      .cc-sub-wrap{max-width:1024px;margin:14px auto 0;padding:0 28px;--edge:0px;--tab-width:clamp(104px,12.5vw,128px)}
+      .cc-sub{
+        --cols:var(--count);
+        --panel-width:min(calc(100% - 2 * var(--edge)),calc(var(--cols) * var(--tab-width)));
+        width:var(--panel-width);
+        margin-left:clamp(var(--edge),calc(var(--center) - var(--panel-width) / 2),calc(100% - var(--edge) - var(--panel-width)));
+        grid-template-columns:repeat(var(--cols),minmax(0,1fr));padding:4px;gap:3px;border-radius:15px;
+      }
+      .cc-sub button{font-size:14px;min-height:40px;border-radius:11px;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
       .cc-sub button[aria-current]{color:#fff;background:#235ccd;font-weight:750;box-shadow:0 2px 5px #143b8f25}
-      @media(min-width:768px){.cc-sub{box-shadow:none}.cc-sub-wrap .cc-sub{max-width:calc(var(--count) * 157px)}}
+      @media(min-width:768px){
+        .cc-sub{box-shadow:none}
+        .cc-sub[data-club][data-size="5"],.cc-sub[data-club][data-size="6"]{--tab-width:clamp(86px,9.5vw,96px)}
+      }
       @media(max-width:767px){
         .cc-menu{position:fixed;inset:auto 0 0;padding:0 0 env(safe-area-inset-bottom,0px);border-top:1px solid var(--nav-line);background:var(--nav-bg);box-shadow:0 -4px 18px #1227470a;z-index:39}
         .cc-menu>div{border:none;box-shadow:none;border-radius:0;padding:5px 8px;gap:2px;max-width:550px;margin:auto}
         .cc-menu button{flex-direction:column;min-height:54px;gap:3px;font-size:12px;font-weight:650}
         .cc-menu button[aria-current]{border-radius:14px}
-        .cc-sub-wrap{margin-top:14px}
+        .cc-sub-wrap{max-width:550px;padding:0 7px;--edge:9px;--tab-width:clamp(76px,20vw,96px)}
         .cc-sub button{font-size:clamp(12px,3.55vw,14px);min-height:41px}
-        .cc-sub[data-club]{grid-template-columns:repeat(3,minmax(0,1fr))}
-        .cc-sub[data-club][data-size="4"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+        .cc-sub[data-club]{--cols:3}
+        .cc-sub[data-club][data-size="4"]{--cols:2}
         .cc-home-cta{bottom:calc(80px + env(safe-area-inset-bottom,0px))}
       }
-      @media(max-width:639px){.cc-sub-wrap{padding:0 16px}}
       @media(max-width:409px){header .cc-brand>span:first-child{display:none}header .cc-top-controls{gap:3px}header .cc-top-controls button[title="업데이트 공지 보기"]{display:inline-flex}}
       @media(max-width:355px){header .cc-top-controls button[title="운영진 로그인"] span{display:none}header .cc-brand>span:last-child{font-size:16px}}
     `}</style>
@@ -8005,7 +8105,7 @@ function CCNavigation({active, isAdmin, onChange, dark, clubTabs}) {
       })}</div>
     </nav>
     {current.tabs.length>1 && <div className="cc-sub-wrap">
-      <nav aria-label="하위 메뉴" className="cc-sub" data-size={current.tabs.length} data-club={current.tabs===clubTabs?"":undefined} style={{'--count':current.tabs.length}}>
+      <nav aria-label="하위 메뉴" className="cc-sub" data-size={current.tabs.length} data-club={current.tabs===clubTabs?"":undefined} style={{'--count':current.tabs.length,'--center':(groups.indexOf(current)+0.5)*100/groups.length+'%'}}>
         {current.tabs.map(([id,label])=><button key={id} type="button" data-cc-to={id}
           aria-current={active===id?'page':undefined} onClick={()=>go(id)}>{label}</button>)}
       </nav>
@@ -8014,14 +8114,17 @@ function CCNavigation({active, isAdmin, onChange, dark, clubTabs}) {
 }
 
 // 업데이트 안내와 웰컴 가이드에 같은 신청 방법을 표시합니다.
-function CCPlayerAuthHelp({dark}) {
+function CCPlayerAuthHelp({dark,children,connected=false}) {
   return (
     <details>
       <summary className="cursor-pointer py-2 font-bold" style={{color:dark?'#97c6ff':'#1b53b7'}}>간편 인증 신청 방법</summary>
       <div className="space-y-1.5">
-        <p>① 자주 쓰는 브라우저에서 화면 위 <b>간편 인증</b>을 누르세요.</p>
+        {!connected&&<>
+        <p>① 자주 쓰는 브라우저에서 {children?<>아래 <b>간편 인증 신청하기</b>를 누르세요. 이미 신청했다면 승인 상태만 확인하세요.</>:<>홈 화면 위 <b>간편 인증</b>을 누르세요.</>}</p>
         <p>② <b>내 이름</b>과 브라우저 별칭을 확인하고 <b>인증 요청하기</b>를 누르세요. 카톡으로 번호를 보낼 필요는 없어요.</p>
         <p>③ 승인되면 <b>신청했던 브라우저</b>에서 자동으로 연결돼요. 브라우저는 한 사람당 두 개까지 각각 신청할 수 있어요.</p>
+        </>}
+        {children}
       </div>
     </details>
   );
@@ -8065,10 +8168,9 @@ function CCUpdateGuide({dark, onClose}) {
       </div>
       <div className="cc-update-body">
         <section className="cc-how">
-          <h3 style={{color:'var(--accent)'}}>내 포지션과 주발을 설정해요</h3>
-          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>을 누르세요. <b>포지션·주발 설정</b>에서 주 포지션과 왼발·오른발 점수(각 1~5점)를 저장할 수 있어요.</p>
-          <p>부 포지션은 선택 사항이에요. 팀을 나눌 때 두 포지션을 참고해요.</p>
-          <p>다시 바꾸려면 내 카드 아래 <b>포지션·주발 수정</b>을 누르세요.</p>
+          <h3 style={{color:'var(--accent)'}}>나와 가장 많은 골을 만든 선수는?</h3>
+          <p><b>선수 → 통계 → 최고의 듀오 TOP 5</b>에서 확인해 보세요. 화살표는 <b>도움 → 득점</b> 순서예요.</p>
+          <p>내가 도운 3골에 친구가 도운 2골을 더하면 둘이 만든 골은 <b>총 5골</b>이에요. 내 선수 상세에서도 나의 최고의 듀오를 볼 수 있어요.</p>
         </section>
         <section className="cc-news">
           <h3>일반 투표는 로그인 없이 가능해요</h3>
@@ -8077,9 +8179,18 @@ function CCUpdateGuide({dark, onClose}) {
         <section className="cc-news" style={{paddingBottom:4}}>
           <h3>간편 인증이 뭔가요?</h3>
           <p>이 브라우저가 내 이름을 기억하게 하는 기능이에요. 내 카드 수정, 시상 투표, 개인 알림에 쓸 수 있어요.</p>
+          <p><b>홈 → 신입·게스트 가이드 → 간편 인증 신청 방법</b>을 펼치면 신청 버튼이 보여요.</p>
           <CCPlayerAuthHelp dark={dark}/>
         </section>
         <section className="cc-news" style={{paddingTop:5,paddingBottom:0}}>
+          <details>
+            <summary>내 포지션과 주발을 설정해요</summary>
+            <div>
+          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>을 누르세요. <b>포지션·주발 설정</b>에서 주 포지션과 왼발·오른발 점수(각 1~5점)를 저장할 수 있어요.</p>
+          <p>부 포지션은 선택 사항이에요. 팀을 나눌 때 두 포지션을 참고해요.</p>
+          <p>다시 바꾸려면 내 카드 아래 <b>포지션·주발 수정</b>을 누르세요.</p>
+            </div>
+          </details>
           <details>
             <summary>내 경기 기록과 시상 투표 보기</summary>
             <div>
@@ -8504,6 +8615,101 @@ function CCProfileEditor({p,ctx}){
 function CCDay({ctx}){
  return <div className="cc-row"><label className="flex-1">경기 선택<select className="cc-input" value={ctx.selectedDate} onChange={e=>ctx.setSelectedDate(e.target.value)}>{!ctx.schedules.some(s=>s.date===ctx.selectedDate)&&<option value={ctx.selectedDate}>{ctx.selectedDate} · 미등록</option>}{ctx.schedules.slice().reverse().map(s=><option value={s.date} key={s.date}>{s.date} · {s.is_completed?'종료':(s.location||'미정').split('\n')[0]}</option>)}</select></label><button className="cc-btn2 mt-4" onClick={()=>ctx.openVote(ctx.selectedDate)}>투표</button></div>
 }
+// 실제 종료 처리는 Supabase Cron이 맡고, 운영진 화면은 저장된 시각과 보류 사유를 안내합니다.
+function ccFinishTarget(day,from,to){
+  if(!/^\d{4}-\d\d-\d\d$/.test(day||''))return null;
+  const clock=(v,last)=>{
+    const t=String(v||'').trim();
+    if(last&&/^24:00(:00)?$/.test(t))return 86400000;
+    const m=/^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,6}))?)?$/.exec(t);
+    return m ? (Number(m[1])*3600+Number(m[2])*60+Number(m[3]||0))*1000+Number((m[4]||'').padEnd(3,'0').slice(0,3)) : null;
+  };
+  const start=clock(from,false),end=clock(to,true);
+  const dayMs=Date.parse(day+'T00:00:00+09:00');
+  if(start===null||end===null||start===end||!Number.isFinite(dayMs)||
+    new Date(dayMs+32400000).toISOString().slice(0,10)!==day)return null;
+  return dayMs+(end<start?86400000:0)+end+1800000;
+}
+function ccFinishClock(ms){
+  const stamp=new Date(ms+32400000).toISOString();
+  return stamp.slice(5,10).replace('-','/')+' '+stamp.slice(11,16);
+}
+function CCAutoFinish({ctx,draft,onChange}){
+  const date=ctx.selectedDate;
+  const saved=ctx.schedules.find(game=>game.date===date);
+  const game=draft||saved;
+  const [job,setJob]=useState(null);
+  const [now,tick]=useState(Date.now);
+  const show=!!game&&!!ctx.canRecord&&!saved?.is_completed;
+  useEffect(()=>{
+    if(!show)return;
+    let cancelled=false,checking=false;
+    const check=async()=>{
+      if(cancelled||checking||document.hidden)return;
+      checking=true;
+      try{
+        const {data,error}=await supabase.rpc('cc_auto_finish_status');
+        if(cancelled)return;
+        const ms=Date.now();
+        const server=Date.parse(data?.now),since=Date.parse(data?.since);
+        setJob(error||!Number.isFinite(since)||!Number.isFinite(server)?
+          {unknown:true}:{active:data.active===true,since,delta:server-ms});
+        tick(ms);
+      }catch{if(!cancelled)setJob({unknown:true});}
+      finally{checking=false;}
+    };
+    check();
+    const heartbeat=window.setInterval(()=>{if(!document.hidden)tick(Date.now());},15000);
+    const verify=window.setInterval(check,120000);
+    document.addEventListener('visibilitychange',check);
+    return ()=>{cancelled=true;window.clearInterval(heartbeat);window.clearInterval(verify);document.removeEventListener('visibilitychange',check);};
+  },[show]);
+  if(!show)return null;
+  const due=ccFinishTarget(date,game.start_time,game.end_time);
+  const enabled=String(game.cc_rules?.autoFinish)!=='false';
+  const rows=ctx.records.filter(r=>r.date===date);
+  const waiting=rows.filter(r=>r.cc_status==null||['booked','offered'].includes(r.cc_status)).length;
+  const live=ctx.get('board',date,{})?.live;
+  const blockers=[];
+  if(waiting)blockers.push('출석 미확인 '+waiting+'명');
+  if(!rows.some(ccPresent)&&!waiting)blockers.push('실제 출석자 없음');
+  if(Number(live?.started)||Number(live?.elapsed)||live?.events?.length)blockers.push('전광판 결과 미저장');
+  const passed=due!=null&&now+(job?.delta||0)>=due;
+  let caption='자동 종료',note='',warn=false;
+  if(!enabled){caption='수동 종료'; note='이 경기는 팀/기록에서 직접 종료해 주세요.';}
+  else if(due==null){caption='자동 종료 시각 미정';note='시작과 종료 시간을 서로 다르게 입력하세요.';warn=true;}
+  else if(!job){caption='자동 종료 설정 확인 중';}
+  else if(job.unknown){caption='자동 종료 설정 확인 필요';note='Supabase에 자동 종료 SQL이 적용됐는지 확인하세요. 직접 종료할 수도 있어요.';warn=true;}
+  else if(!job.active){caption='자동 종료 꺼짐';note='Supabase 예약 작업이 중지되어 있어요. 직접 종료해 주세요.';warn=true;}
+  else if(due<job.since){caption='수동 종료';note='자동 종료 적용 이전에 기한이 지난 경기예요.';}
+  else{
+    caption='자동 종료 예정 · '+ccFinishClock(due)+' (한국 시간)';
+    if(draft)note='예정 종료 30분 뒤에 출석과 전광판 저장 상태를 확인해요. 일정을 저장하면 적용돼요.';
+    else if(passed&&blockers.length){
+      warn=true;caption='자동 종료 보류 · '+blockers.join(' / ');
+      note='현장 출석과 전광판 결과를 확인하세요. 정리되면 1분마다 다시 확인해요.';
+    }else if(passed){
+      caption='자동 종료 확인 중 · '+ccFinishClock(due);
+      note=now+(job.delta||0)>due+180000?'예약 시각이 지났어요. 새로고침한 뒤에도 그대로면 직접 종료해 주세요.':'출석과 라운드가 모두 확인되면 곧 종료돼요.';
+    }else note=blockers.length?'종료 전 확인할 항목 · '+blockers.join(' / '):'필요하면 경기 종료 버튼으로 먼저 마칠 수 있어요.';
+  }
+  return <div data-cc-auto-finish="" style={{borderRadius:14,padding:'12px 14px',fontSize:13,lineHeight:1.6,
+    background:warn?(ctx.darkMode?'#47321c':'#fff4e2'):(ctx.darkMode?'#1d3551':'#edf4ff'),
+    color:warn?(ctx.darkMode?'#ffd391':'#884006'):(ctx.darkMode?'#c3deff':'#1b467e'),wordBreak:'keep-all'}}>
+    {draft&&<label className="flex items-center gap-2 mb-1 font-bold cursor-pointer">
+      <input type="checkbox" checked={enabled} onChange={e=>onChange(e.target.checked)} style={{width:16,height:16}}/>
+      예정 종료 시각 30분 후 자동 종료
+    </label>}
+    <strong>{caption}</strong>
+    {note&&<p style={{marginTop:3}}>{note}</p>}
+    {!draft&&job?.active&&due>=job.since&&passed&&blockers.length>0&&warn&&<div className="cc-row mt-2">
+      {(!rows.some(ccPresent)||waiting>0)&&<button type="button" className="cc-btn2" onClick={()=>{ctx.navigate('hub');window.setTimeout(()=>document.getElementById('cc-field-attendance')?.scrollIntoView({block:'center'}),100);}}>출석 확인</button>}
+      {blockers.includes('전광판 결과 미저장')&&<button type="button" className="cc-btn2" onClick={()=>ctx.navigate('live_board')}>전광판 열기</button>}
+    </div>}
+  </div>;
+}
+
+
 function CCAttendance({ctx}){
  const date=ctx.selectedDate, rows=ctx.records.filter(r=>r.date===date), s=ctx.schedules.find(s=>s.date===date);
  const [search,S]=useState('');
@@ -8514,8 +8720,9 @@ function CCAttendance({ctx}){
    ctx.run('check',{date,pid,value,minutes});
  };
  return <section className="cc-box space-y-3">
-  <div className="cc-row justify-between"><h2 className="cc-title">현장 출석</h2><span className="cc-note">{s?.is_completed?'종료된 경기':'출석 '+ready+'명 · 미확인 '+pending+'명'}</span></div>
+  <div id="cc-field-attendance" className="cc-row justify-between"><h2 className="cc-title">현장 출석</h2><span className="cc-note">{s?.is_completed?'종료된 경기':'출석 '+ready+'명 · 미확인 '+pending+'명'}</span></div>
   <CCDay ctx={ctx}/><CCSeats ctx={ctx} date={date}/>
+  <CCAutoFinish ctx={ctx}/>
   {!s?.is_completed&&<div className="cc-row"><button className="cc-btn" disabled={!pending} onClick={()=>{if(confirm('미확인 '+pending+'명을 출석으로 바꿀까요? 미입금 여부는 그대로 남아요.'))change(null,'bulk')}}>전체 출석 처리</button>
   <button className="cc-btn2" onClick={()=>ctx.navigate('teams')}>팀 배정 · 기록</button></div>}
   <input className="cc-input" placeholder="선수명 검색" value={search} onChange={e=>S(e.target.value)}/>
@@ -10407,16 +10614,88 @@ function ccPitchWhistle() {
     setTimeout(()=>ac.close().catch(()=>{}),2100);
   } catch {}
 }
-function CCPitchLog({round,remove,mutable}) {
+// 기존 골에 도움을 붙일 때는 동일 이벤트를 수정합니다. 점수와 골은 그대로 두고 도움만 변경합니다.
+function CCAssistDialog({edit,round,dark,busy,linked,demo,onClose,onSave}){
+  const theme=getTheme(dark);
+  const ref=React.useRef(null);
+  useEffect(()=>{
+    const dialog=ref.current;
+    if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');
+    return ()=>dialog.close?.();
+  },[]);
+  const roster=(round?.roster||[]).filter(p=>p.team===edit.team);
+  const name=p=>p.name+(roster.some(q=>p.id!==q.id&&p.name===q.name)?' #'+p.id:'');
+  const player=id=>roster.find(p=>p.id===id);
+  const byGoal=!!edit.goalId;
+  const goals=(round?.events||[]).filter(e=>e.teamNo===edit.team&&e.type==='goal'&&e.id&&player(e.scorerId));
+  const available=goals.filter(e=>!e.assisterId&&e.scorerId!==edit.assist);
+  const [mode,setMode]=useState(byGoal?'edit':available.length?'attach':'new');
+  const [goalId,setGoalId]=useState(edit.goalId||available[0]?.id||'');
+  const [selected,setSelected]=useState('');
+  const [assistId,setAssistId]=useState(edit.assist||'');
+  const goal=byGoal?goals.find(e=>e.id===goalId):mode==='attach'?available.find(e=>e.id===goalId):null;
+  const scorer=player(goal?.scorerId||selected);
+  const assist=player(assistId);
+  const valid=(byGoal?goal&&assistId!==(goal.assisterId||'')&&(!assistId||assist):assist?.active&&(mode==='new'?scorer?.active:mode==='single'||!!goal))&&(!scorer||assistId!==scorer.id);
+  const useLinked=goal?goal.linked:linked;
+  const title=byGoal?'도움 선수 수정':(assist?name(assist)+'의 도움':'도움 기록');
+  return <dialog ref={ref} aria-label={title} data-cc-assist="" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
+      style={{margin:'auto',padding:0,border:0,borderRadius:20,color:'inherit',background:'transparent',width:'min(406px,94vw)',maxHeight:'90dvh',overflowY:'auto'}}>
+    <style>{'dialog[data-cc-assist]::backdrop{background:#06152899;backdrop-filter:blur(3px)}'}</style>
+    <div className="cc-box space-y-3">
+      <div className="cc-row justify-between"><h3 className="cc-title">{title}</h3>
+        <button type="button" disabled={busy} className="cc-btn2" onClick={onClose}>닫기</button>
+      </div>
+      {byGoal?<p className="cc-note">{round?.round?round.round+'R':'현재 라운드'} · {goal?.time} · {scorer?name(scorer)+' 골':'기록이 변경되었어요.'}</p>:
+        <div className="cc-row">
+          {available.length>0&&<button type="button" className={mode==='attach'?'cc-btn':'cc-btn2'} aria-pressed={mode==='attach'} onClick={()=>setMode('attach')}>기존 골에 연결</button>}
+          <button type="button" className={mode==='new'?'cc-btn':'cc-btn2'} aria-pressed={mode==='new'} onClick={()=>setMode('new')}>새 골과 함께</button>
+          <button type="button" className={mode==='single'?'cc-btn':'cc-btn2'} aria-pressed={mode==='single'} onClick={()=>setMode('single')}>도움만</button>
+        </div>}
+      {mode==='attach'&&<label className="block">도움을 연결할 골
+        <select className="cc-input w-full mt-1" value={goalId} onChange={e=>setGoalId(e.target.value)}>
+          {available.map(e=><option key={e.id} value={e.id}>{goals.length-goals.indexOf(e)}번째 골 · {name(player(e.scorerId))} · {e.time}</option>)}
+        </select>
+      </label>}
+      {mode==='new'&&<label className="block">득점 선수
+        <select className="cc-input w-full mt-1" value={selected} onChange={e=>setSelected(e.target.value)}>
+          <option value="">같은 팀의 득점 선수를 고르세요</option>
+          {roster.filter(p=>p.active&&p.id!==assistId).map(p=><option key={p.id} value={p.id}>{name(p)}</option>)}
+        </select>
+      </label>}
+      {byGoal&&<label className="block">도움 선수
+        <select className="cc-input w-full mt-1" value={assistId} onChange={e=>setAssistId(e.target.value)}>
+          <option value="">도움 없음</option>
+          {roster.filter(p=>p.id!==goal?.scorerId).map(p=><option key={p.id} value={p.id}>{name(p)}</option>)}
+        </select>
+      </label>}
+      <div className={theme.subcard+' p-3'}>
+        {!!(scorer&&assist&&mode!=='single')&&<p className="font-bold text-sm mb-1">{name(assist)} 도움 → {name(scorer)} 골</p>}
+        <p className="cc-note">{mode==='new'?'팀 점수와 골이 1씩 늘어나요. 이미 넣은 골은 경기 기록에서 도움만 수정하세요.':
+          mode==='single'?'개인 도움만 기록해요. 득점자와 연결되지 않아 듀오 집계에서 빠져요.':
+          '팀 점수와 득점 수는 그대로 유지돼요.'}</p>
+        {(demo||!useLinked)&&<p className="cc-note">{demo?'연습 기록은 저장되지 않아요.':'개인 기록에 연동되지 않아 듀오 집계에서 빠져요.'}</p>}
+      </div>
+      <button type="button" className="cc-btn w-full" disabled={busy||!valid} onClick={()=>onSave({mode,goal,scorerId:scorer?.id||'',assistId})}>
+        {mode==='new'?'골과 도움 저장 (+1점)':mode==='single'?'도움만 기록':!assistId?'도움 취소':byGoal?'도움 수정 저장':'도움 연결 저장'}
+      </button>
+    </div>
+  </dialog>;
+}
+
+
+function CCPitchLog({round,remove,mutable,onAssist}) {
   return <div>{round.events.map((e,i)=>{
     const team=round.away?(e.teamNo===2?round.away:'총총 FC'):'TEAM '+e.teamNo;
     const goal=e.scorerName?e.scorerName+' 골':e.type==='assist'?'':'팀 득점';
-    const line=[goal,e.assisterName && e.assisterName+' 도움'].filter(Boolean).join(' · ');
+    const line=e.assisterName&&e.scorerName?e.assisterName+' 도움 → '+goal:[goal,e.assisterName && e.assisterName+' 도움'].filter(Boolean).join(' · ');
     return <div key={e.id||i} className="flex items-center gap-3 text-xs border-b border-slate-400/15 py-2">
       <b className="tabular-nums">{e.time}</b>
       <div style={{flex:1,minWidth:0,overflowWrap:'anywhere'}}>
         <p className="cc-note">{team}</p>
         <b>{line}</b>{!e.linked&&(e.scorerName||e.assisterName)&&' (미연동)'}
+        {mutable&&e.id&&e.scorerId&&e.type==='goal'&&
+          <div><button type="button" className="text-blue-500 font-bold py-2" onClick={()=>onAssist(e)}>{e.assisterId?'도움 수정':'도움 추가'}</button></div>}
       </div>
       {mutable && <button type="button" className="text-rose-500 font-bold shrink-0 p-2" onClick={()=>remove(e.id)}>취소</button>}
     </div>;
@@ -10427,6 +10706,7 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
   const [demo, setDemo] = useState(null);
   const state=demo || board.state;
   const [picker, setPicker] = useState(null);
+  const [assistEdit,setAssistEdit]=useState(null);
   const [linked, setLinked] = useState(true);
   const [swap, setSwap] = useState({});
   const [now, setNow] = useState(0);
@@ -10497,7 +10777,38 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
     if ((scorerId && !lookup(scorerId)) || (assisterId && !lookup(assisterId)) || ![live.teamA,live.teamB].includes(teamNo)) return alert('출전 명단이 변경되었어요. 다시 선택해주세요.');
     const e={id:ccPitchId(), teamNo, type, scorerId, assisterId, linked:!!(!demo && linked && (scorerId || assisterId)),
       scorerName:lookup(scorerId)?.name || '', assisterName:lookup(assisterId)?.name || ''};
-    if(await change(x=>({...x,events:[{...e,time:ccPitchFormat(x.span-x.elapsed)},...x.events]}),type==='assist'?'도움 기록 완료':'득점 기록 완료',e.linked)) setPicker(null);
+    if(await change(x=>({...x,events:[{...e,time:ccPitchFormat(x.span-x.elapsed)},...x.events]}),type==='assist'?'도움 기록 완료':'득점 기록 완료',e.linked)){setPicker(null);setAssistEdit(null);}
+  };
+  // 같은 이벤트의 도움만 바꾸면 cc_board_delta가 개인 기록의 변경분만 반영합니다.
+  const boardVersion=demo||ctx.entries.find(e=>e.kind==='board'&&e.key===String(date))?.version||0;
+  const openAssist=(team,assist,goalId=null,roundId=null)=>setAssistEdit({team,assist,goalId,roundId,boardVersion});
+  useEffect(()=>{
+    if(assistEdit&&assistEdit.boardVersion!==boardVersion&&!busy){
+      setAssistEdit(null);
+      setFlash('전광판이 바뀌었어요. 최신 기록에서 다시 선택해 주세요.');
+    }
+  },[assistEdit,boardVersion,busy]);
+  const saveAssist=async({mode,goal,scorerId,assistId})=>{
+    if(!assistEdit||busy||!canEdit)return;
+    const {team,goalId,roundId}=assistEdit;
+    if(assistEdit.boardVersion!==boardVersion){
+      setAssistEdit(null);return alert('전광판이 바뀌었어요. 최신 기록에서 다시 선택해 주세요.');
+    }
+    if(mode==='new'||mode==='single'){
+      if(!assistId||(mode==='new'&&!scorerId))return;
+      await score(team,mode==='new'?scorerId:'',assistId,mode==='new'?'goal':'assist');
+      return;
+    }
+    const source=roundId?rounds.find(r=>r.id===roundId):raw;
+    const event=source?.events?.find(e=>e.id===goal?.id);
+    const helper=source?.roster?.find(p=>p.id===assistId&&p.team===team);
+    if(!event||source.legacy||event.type!=='goal'||event.teamNo!==team||event.scorerId!==scorerId||!scorerId||
+       assistId===scorerId||(assistId&&!helper)||(goalId?goalId!==event.id:!!event.assisterId))return;
+    const update=r=>({...r,events:r.events.map(e=>e.id===event.id?{...e,assisterId:assistId,assisterName:helper?.name||''}:e)});
+    const msg=assistId?'득점에 도움을 연결했어요.':'골은 그대로 두고 도움을 취소했어요.';
+    const ok=roundId?await commit({...state,rounds:rounds.map(r=>r.id===roundId?ccPitchTally(update(r)):r)},msg,event.linked):
+      await change(update,msg,event.linked);
+    if(ok)setAssistEdit(null);
   };
   const removeEvent=(id)=>{
     const event=raw.events.find(e=>e.id===id);
@@ -10562,6 +10873,9 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
               {live.roster.filter(p=>p.active && p.team===picker.team && (k==='scorer'||p.id!==picker.scorer)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>)}
+          {picker.assist&&picker.scorer&&<p className={theme.subcard+' p-3 text-sm font-bold'}>
+            {live.roster.find(p=>p.id===picker.assist)?.name} 도움 → {live.roster.find(p=>p.id===picker.scorer)?.name} 골
+          </p>}
           <div className="cc-row">
             <button className="cc-btn2" disabled={busy} onClick={()=>setPicker(null)}>닫기</button>
             <button className="cc-btn2" disabled={busy} onClick={()=>score(picker.team)}>점수만 +1</button>
@@ -10654,6 +10968,9 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
       <input type="date" aria-label="전광판 날짜" value={date} className="cc-input" style={{flex:'1 1 130px',maxWidth:210}} onChange={e=>{if(e.target.value && (!demo||confirm('연습을 종료하고 날짜를 변경할까요?')))ctx.setSelectedDate(e.target.value);}}/>
       <button className="cc-btn2" onClick={demoSwitch}>{demo?'공유 화면으로':'연습 모드'}</button>
     </div>
+    {assistEdit&&canEdit&&<CCAssistDialog edit={assistEdit}
+      round={assistEdit.roundId?rounds.find(r=>r.id===assistEdit.roundId):live} dark={ctx.darkMode}
+      linked={linked} demo={demo} busy={busy} onClose={()=>setAssistEdit(null)} onSave={saveAssist}/>}
     {large?<dialog className="cc-sb-full" aria-label="전광판 크게 보기" ref={dialog} onCancel={e=>{e.preventDefault();if(picker)setPicker(null);else setLarge(false);}}>{display}{scorePicker}</dialog>:<>{display}{scorePicker}</>}
     <p aria-live="polite" className="cc-note">{busy?'저장 중…':flash || (demo?'연습 중입니다. 탭을 이동하면 연습 기록은 사라져요.':canEdit?'한 명만 조작해 주세요. '+(linked?'득점 선수를 선택하면 개인 기록에도 반영돼요.':'개인 기록 연동이 꺼져 있어요.'):'공유 전광판입니다. 연습 모드에서 직접 조작할 수 있어요.')}</p>
     {!demo && !!board.pendingImport && <p className="cc-note">이 기기에만 남은 이전 기록입니다. {ctx.canRecord && <button className="cc-btn2" onClick={()=>board.save(state)}>기존 기록 공유</button>}</p>}
@@ -10675,6 +10992,7 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
           </fieldset>
         </>}
         {!demo && <label className="cc-row"><input type="checkbox" checked={linked} onChange={e=>setLinked(e.target.checked)}/>개인 기록에 골·도움 반영</label>}
+        <p className="cc-note">같은 골에 득점·도움 선수를 함께 기록하면 경기 종료 후 선수 → 통계에서 최고의 듀오를 볼 수 있어요. 이미 넣은 골은 경기 기록에서 도움만 추가하세요.</p>
         <p className="cc-note">타이머를 시작하면 개인 출전 시간도 기록됩니다. 득점을 취소하면 연결된 개인 기록도 취소돼요.</p>
         <fieldset disabled={busy} className="cc-row">
           {live.events.length>0 && <button className="cc-btn2" onClick={()=>reset(false)}>점수 초기화</button>}
@@ -10703,6 +11021,7 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
     </div>}
     </>}
     {panel==='players' && <>
+    {canEdit&&<p className="cc-note">먼저 득점 선수의 +골을 누른 뒤 도움 선수의 +도움에서 기존 골에 연결하세요. 팀 점수는 한 번만 올라가요.</p>}
     <div className="grid gap-4 lg:grid-cols-2">
       {[live.teamA,live.teamB].map(n=>{
         if (friendly && n===2) return null;
@@ -10753,7 +11072,7 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
                 </div>
                 {canEdit && <fieldset disabled={busy||(!staged && mismatched)} className="flex flex-wrap gap-1">
                   {p.active && <><button className="cc-btn2" onClick={()=>score(n,p.id)}>+골</button>
-                    <button className="cc-btn2" onClick={()=>score(n,'',p.id,'assist')}>+도움</button></>}
+                    <button className="cc-btn2" onClick={()=>openAssist(n,p.id)}>+도움</button></>}
                   <button className="cc-btn2" onClick={()=>toggle(p.id)}>{p.active?'빼기':'투입'}</button>
                 </fieldset>}
               </div>;
@@ -10768,7 +11087,8 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
     {live.events.length>0 && <div className="cc-box">
       <h3 className="cc-title">이번 라운드 · 득점과 도움</h3>
       {canEdit && <button className="cc-btn2" disabled={busy} onClick={()=>removeEvent(live.events[0].id)}>직전 기록 취소</button>}
-      <CCPitchLog round={live} mutable={canEdit&&!busy} remove={removeEvent}/>
+      <CCPitchLog round={live} mutable={canEdit&&!busy} remove={removeEvent}
+        onAssist={e=>openAssist(e.teamNo,e.assisterId,e.id)}/>
     </div>}
     {table.length>0 && <div className="cc-box">
       <h3 className="cc-title">라운드 승점표</h3>
@@ -10780,7 +11100,7 @@ function CCLiveBoard({ctx, pool, teams, board, standings}) {
       <h3 className="cc-title">라운드 기록</h3>
       {rounds.map(r=><details key={r.id} className="text-sm py-2 border-b border-slate-400/15">
         <summary className="cursor-pointer py-1 font-bold">{r.round}R · {label(r.teamA)} {r.scoreA} : {r.scoreB} {label(r.teamB)}</summary>
-        <CCPitchLog round={r} mutable={!r.legacy&&canEdit&&!busy} remove={id=>editRound(r,id)}/>
+        <CCPitchLog round={r} mutable={!r.legacy&&canEdit&&!busy} remove={id=>editRound(r,id)} onAssist={e=>openAssist(e.teamNo,e.assisterId,e.id,r.id)}/>
         <div className="cc-note">{(r.roster||[]).filter(p=>p.seconds>0).map(p=>label(p.team)+' '+p.name+' '+formatTime(p.seconds)).join(' · ')||'출전 시간 기록 없음'}</div>
         {canEdit && <button className="mt-2 text-rose-500 text-xs font-bold" disabled={busy} onClick={()=>editRound(r)}>이 라운드 삭제</button>}
       </details>)}
