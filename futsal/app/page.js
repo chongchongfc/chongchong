@@ -7695,6 +7695,17 @@ export default function FutsalCloudApp() {
             </div>
 
             <div className="p-5 overflow-y-auto flex-1 space-y-3.5 text-xs sm:text-sm">
+              <section data-cc-welcome-auth="" className={`${theme.subcard} p-4 text-sm leading-relaxed`} style={{wordBreak:'keep-all'}}>
+                <h3 className={`font-extrabold ${theme.textTitle}`}>🔐 간편 인증이 뭔가요?</h3>
+                <div className={`mt-2 space-y-2 ${theme.textSub}`}>
+                  <p>선수 명단에 등록된 내 이름을 이 브라우저에 연결하는 기능이에요. 한 번 연결하면 다음 방문부터 내 이름을 기억해요.</p>
+                  <p><strong className={theme.textTitle}>신입 회원</strong>은 일반 경기에서 로그인 없이 내 이름을 눌러 투표할 수 있어요. 명단에 이름이 없으면 먼저 초대한 분에게 알려 주세요.</p>
+                  <p><strong className={theme.textTitle}>게스트</strong>는 따로 인증하지 않아도 돼요. 게스트를 받는 경기라면 초대한 회원에게 투표창에서 이름을 추가해 달라고 하세요.</p>
+                  <p>본인 인증이 필요한 경기 신청, 내 포지션·주발 수정, 시상 투표와 개인 알림에 간편 인증을 사용해요.</p>
+                  <CCPlayerAuthHelp dark={darkMode}/>
+                </div>
+              </section>
+
               <div className={`${theme.subcard} p-4 space-y-1.5`}>
                 <h3 className={`font-extrabold ${theme.textTitle}`}>💰 참가비 & 스타즈 혜택</h3>
                 <p className={theme.textSub}>• 스타즈 회원: <strong className="text-blue-500">참가비 면제</strong> (연납 12만원 / 반납 6만원)</p>
@@ -7760,7 +7771,7 @@ export default function FutsalCloudApp() {
         </div>
       )}
 
-      {showUpdateModal && <CCUpdateGuide unlimited={cc.approval_unlimited} dark={darkMode} isAdmin={isAdmin} onClose={()=>{
+      {showUpdateModal && <CCUpdateGuide dark={darkMode} onClose={()=>{
         try{localStorage.setItem('chong2_update_dismissed',APP_UPDATE_VERSION);}catch{}
         setShowUpdateModal(false);
       }}/>}
@@ -8002,7 +8013,21 @@ function CCNavigation({active, isAdmin, onChange, dark, clubTabs}) {
   </>;
 }
 
-function CCUpdateGuide({dark, isAdmin, unlimited, onClose}) {
+// 업데이트 안내와 웰컴 가이드에 같은 신청 방법을 표시합니다.
+function CCPlayerAuthHelp({dark}) {
+  return (
+    <details>
+      <summary className="cursor-pointer py-2 font-bold" style={{color:dark?'#97c6ff':'#1b53b7'}}>간편 인증 신청 방법</summary>
+      <div className="space-y-1.5">
+        <p>① 자주 쓰는 브라우저에서 화면 위 <b>간편 인증</b>을 누르세요.</p>
+        <p>② <b>내 이름</b>과 브라우저 별칭을 확인하고 <b>인증 요청하기</b>를 누르세요. 카톡으로 번호를 보낼 필요는 없어요.</p>
+        <p>③ 승인되면 <b>신청했던 브라우저</b>에서 자동으로 연결돼요. 브라우저는 한 사람당 두 개까지 각각 신청할 수 있어요.</p>
+      </div>
+    </details>
+  );
+}
+
+function CCUpdateGuide({dark, onClose}) {
   const ref=React.useRef(null);
   useEffect(()=>{
     const box=ref.current;
@@ -8039,42 +8064,27 @@ function CCUpdateGuide({dark, isAdmin, unlimited, onClose}) {
           style={{display:'grid',placeItems:'center',width:36,height:36,borderRadius:'50%',background:'var(--wash)',color:'var(--sub)',flexShrink:0}}><X size={18}/></button>
       </div>
       <div className="cc-update-body">
-        {unlimited && <section className="cc-how">
-          <h3 style={{color:'var(--accent)'}}>간편 인증 요청은 이제 만료되지 않아요</h3>
-          <p>신청은 한 번이면 돼요. 승인 후 <b>신청한 브라우저</b>로 다시 열면 자동으로 연결돼요. 기다리는 동안에도 일반 투표는 그대로 이용하세요.</p>
-          <p>전에 만료됐다면 같은 브라우저로 열어 보세요. <b>승인 대기 중</b>이면 다시 신청할 필요가 없어요. 인증 완료나 대기 표시가 모두 없다면 새로 신청해 주세요.</p>
-          {isAdmin && <p>운영진은 <b>운영실 → 운영 현황 → 인증 요청 관리</b>에서 복구된 요청과 30일 이상 대기한 요청을 따로 확인할 수 있어요.</p>}
-        </section>}
-        <section className={unlimited?'cc-news':'cc-how'}>
-          <h3 style={{color:'var(--accent)'}}>내 카드에서 포지션과 양발 점수를 확인해요</h3>
-          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>으로 들어가세요. 처음에는 <b>포지션·주발 설정</b>에서 주 포지션과 양발 점수를 저장하세요. 부 포지션은 선택 사항이에요.</p>
-          <p>저장한 뒤에는 내 카드 아래의 <b>포지션·주발 수정</b>으로 바꿀 수 있어요. 점수가 더 높은 발은 금색이고 동점이면 양쪽 모두 금색이에요.</p>
+        <section className="cc-how">
+          <h3 style={{color:'var(--accent)'}}>내 포지션과 주발을 설정해요</h3>
+          <p>간편 인증 후 <b>선수 → 선수 명단 → 내 이름</b>을 누르세요. <b>포지션·주발 설정</b>에서 주 포지션과 왼발·오른발 점수(각 1~5점)를 저장할 수 있어요.</p>
+          <p>부 포지션은 선택 사항이에요. 팀을 나눌 때 두 포지션을 참고해요.</p>
+          <p>다시 바꾸려면 내 카드 아래 <b>포지션·주발 수정</b>을 누르세요.</p>
         </section>
-        <section className="cc-news" style={{paddingBottom:8}}>
-          <h3>자동 팀 배정에도 반영돼요</h3>
-          <p>주 포지션을 먼저 보고 부족한 역할은 부 포지션으로 보완해요. 랜덤 배정에는 반영하지 않아요.</p>
+        <section className="cc-news">
+          <h3>일반 투표는 로그인 없이 가능해요</h3>
+          <p><b>홈 → 지금 투표하기</b>에서 내 이름을 누르면 바로 신청돼요. ‘본인 인증이 필요해요’라고 표시된 경기에서는 먼저 간편 인증을 해 주세요.</p>
         </section>
-        <section className="cc-news" style={{paddingBottom:8}}>
+        <section className="cc-news" style={{paddingBottom:4}}>
           <h3>간편 인증이 뭔가요?</h3>
-          <p><b>일반 경기는 인증이나 가입 없이</b> 홈 → 투표하기에서 내 이름을 누르면 신청돼요.</p>
-          <p>운영진이 한 번 승인하면 <b>이 브라우저가 내 이름을 기억해요.</b> 시상 투표나 개인 알림을 이용할 때, ‘연결된 회원만’ 표시가 있는 경기에 신청할 때 필요해요.</p>
-          <details>
-            <summary>간편 인증 신청 방법</summary>
-            <div>
-              <p>화면 위 <b>간편 인증 → 내 이름 선택 → 인증 요청하기</b>를 누르세요. 운영진이 홈페이지에서 확인해요.</p>
-              <p>카톡으로 번호를 보낼 필요가 없어요. 한 사람당 브라우저 두 개까지 각각 신청할 수 있어요.</p>
-            </div>
-          </details>
+          <p>이 브라우저가 내 이름을 기억하게 하는 기능이에요. 내 카드 수정, 시상 투표, 개인 알림에 쓸 수 있어요.</p>
+          <CCPlayerAuthHelp dark={dark}/>
         </section>
-        <section className="cc-news" style={{paddingBottom:0}}>
+        <section className="cc-news" style={{paddingTop:5,paddingBottom:0}}>
           <details>
-            <summary>메뉴 다섯 개 한눈에 보기</summary>
+            <summary>내 경기 기록과 시상 투표 보기</summary>
             <div>
-              <p><b>홈</b>　경기 일정과 참가 투표</p>
-              <p><b>경기</b>　전광판, 팀과 기록, 출전·친선전</p>
-              <p><b>선수</b>　선수 명단, 랭킹, 통계, 시상·성장</p>
-              <p><b>동아리</b>　일정 조사, 구장 후기, 공개 결산</p>
-              <p><b>운영실</b>　{isAdmin?'인증 요청, 투표관리, 회원 장부':'인증 상태와 경기별 신청 현황'}</p>
+              <p><b>선수 → 선수 명단 → 내 이름</b>에서 출전 횟수와 골, 도움 기록을 확인하세요.</p>
+              <p>출석이 확인된 선수는 간편 인증 후 <b>선수 → 시상·성장 → 경기 시상</b>에서 경기 종료 후 24시간 동안 부문별로 한 표씩 보낼 수 있어요.</p>
             </div>
           </details>
         </section>
